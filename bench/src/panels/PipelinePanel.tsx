@@ -3,7 +3,7 @@ import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
 import { MicCapture, resample, trimToSpeech } from '../lib/audio';
 import { ASR_CANDIDATES, MT_CANDIDATES, runAsr, translate } from '../lib/engines';
 import { currentSeq, entriesSince } from '../lib/net';
-import { synthesizeVerified } from '../lib/tts';
+import { synthesizeVerified, type VoiceRef } from '../lib/tts';
 import { fmtMs, record, setState, useStore } from '../store';
 import { ErrorBox, Section } from '../ui';
 import { useVoiceProfiles, voiceRefOf } from './TtsPanel';
@@ -29,6 +29,8 @@ export function PipelinePanel() {
   const abort = useRef<AbortController | null>(null);
   const wake = useRef<WakeLockSentinel | null>(null);
   const nextId = useRef(1);
+  // Last turn whose speech failed every check (fail closed, nothing played): one tap synthesizes it again.
+  const [failed, setFailed] = useState<{ row: Turn; ref: VoiceRef } | null>(null);
   const upsert = (r: Turn) => setTurns(x => x.some(y => y.id === r.id) ? x.map(y => y.id === r.id ? { ...r, t: { ...r.t } } : y) : [{ ...r, t: { ...r.t } }, ...x]);
 
   const asr = ASR_CANDIDATES.find(c => c.id === asrId)!;
@@ -46,7 +48,7 @@ export function PipelinePanel() {
 
   const turn = async (s: 'A' | 'B') => {
     if (phase !== 'idle') return;
-    setErr(null); setSide(s); void keepAwake();
+    setErr(null); setFailed(null); setSide(s); void keepAwake();
     const src = s === 'A' ? langA : langB, tgt = s === 'A' ? langB : langA;
     const vsel = s === 'A' ? voiceAB : voiceBA;
     const ref = voiceRefOf(vsel, profiles) ?? { kind: 'auto' as const };
@@ -84,7 +86,13 @@ export function PipelinePanel() {
       t.firstPlay = tr.firstPlayMs;
       t.toFirstAudio = tr.firstPlayMs != null ? tTts - tEnd + tr.firstPlayMs : null;
       t.toPlaybackEnd = tr.playbackEndMs != null ? tTts - tEnd + tr.playbackEndMs : null;
-      row.status = tr.ok ? `재생 완료${tr.attempts > 1 ? ` (${tr.attempts}번째 합성 사용)` : ''}` : `재생(검사 실패: ${tr.rejected.join(', ')})`;
+      // Fail closed: a take that failed every check is not played as if it were the translation.
+      row.status = tr.ok ? `재생 완료${tr.attempts > 1 ? ` (${tr.attempts}번째 합성 사용)` : ''}`
+        : `재생 안 함 — 합성 검사 ${tr.attempts}번 모두 실패(${tr.rejected.join(', ')}). 번역문을 화면으로 확인하거나 다시 말해 주세요.`;
+      if (!tr.ok) {
+        setErr('번역 음성이 검사를 통과하지 못해 재생하지 않았습니다. 아래 "번역 음성 다시 만들기"를 누르거나 다시 말해 주세요.');
+        setFailed({ row: { ...row, t: { ...t } }, ref });
+      }
     } catch (e) {
       row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
       if (!String(e).includes('중단')) setErr(String(e));
@@ -93,6 +101,24 @@ export function PipelinePanel() {
     row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
     upsert(row);
     await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
+    setPhase('idle'); setSide(null); abort.current = null;
+  };
+
+  /** Bounded retry of a failed turn's speech with a fresh seed (still fail closed). */
+  const retrySpeech = async () => {
+    if (!failed || phase !== 'idle') return;
+    const { row, ref } = failed;
+    setFailed(null); setErr(null); setPhase('tts'); setSide(row.side);
+    abort.current = new AbortController();
+    try {
+      const tr = await synthesizeVerified(row.translation, row.tgt, ref, { signal: abort.current.signal, seed: Math.floor(Math.random() * 1e6) });
+      row.status = tr.ok ? `다시 만들어 재생 완료 (${tr.attempts}번째)` : `재생 안 함 — 다시 만들기도 ${tr.attempts}번 모두 실패(${tr.rejected.join(', ')})`;
+      if (!tr.ok) { setErr('다시 만들어도 검사를 통과하지 못했습니다. 다른 목소리를 고르거나 다시 말해 주세요.'); setFailed({ row, ref }); }
+    } catch (e) {
+      row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
+      if (!String(e).includes('중단')) setErr(String(e));
+    }
+    upsert(row);
     setPhase('idle'); setSide(null); abort.current = null;
   };
 
@@ -130,7 +156,8 @@ export function PipelinePanel() {
         </div>
         <div className="row">
           <button className="danger" disabled={!busy} onClick={stopAll}>통역 중단</button>
-          <button onClick={() => setTurns([])}>대화 내역 삭제</button>
+          <button onClick={() => { setTurns([]); setFailed(null); }}>대화 내역 삭제</button>
+          {failed && <button disabled={busy} onClick={retrySpeech}>↻ 번역 음성 다시 만들기</button>}
         </div>
         <ErrorBox error={err} />
       </Section>

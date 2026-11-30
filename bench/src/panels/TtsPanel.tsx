@@ -5,7 +5,7 @@ import { encodeWav, MicCapture } from '../lib/audio';
 import { voices as voiceDb, type VoiceProfile } from '../lib/db';
 import { ZONOS_SIZES_MB } from '../lib/models';
 import { currentSeq, entriesSince } from '../lib/net';
-import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VoiceRef } from '../lib/tts';
+import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VerifiedResult, type VoiceRef } from '../lib/tts';
 import { fmtMs, record, setState, useStore } from '../store';
 import { clearGpuRetry, gpuRetryCount, logError, logNote, logTts, scheduleGpuRetry } from '../lib/report';
 import { audioContext } from '../lib/audio';
@@ -41,7 +41,9 @@ export function TtsPanel() {
   const [prebuf, setPrebuf] = useState(0.4);
   const [lang, setLang] = useState<Lang>('ja');
   const [text, setText] = useState(SENTENCES[0].ja);
-  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean; heard?: string; heardCer?: number })[]>([]);
+  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean; played?: boolean; heard?: string; heardCer?: number })[]>([]);
+  // Last stable-mode request that failed every check (nothing was played): offered again with one tap.
+  const [retryReq, setRetryReq] = useState<{ t: string; l: Lang; sel: string; useLaci: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   // enrolment
@@ -151,9 +153,15 @@ export function TtsPanel() {
       const net = entriesSince(seq).filter(e => !e.sameOrigin).length;
       const label = `${tag}${voiceLabel(sel, l)}${seed != null ? ` #${seed}` : ''}`;
       setResults(x => [{ ...r, lang: l, voice: label, text: t, net }, ...x]);
-      const v = r as typeof r & { attempts?: number; rejected?: string[]; ok?: boolean; readyMs?: number; heard?: string; heardCer?: number };
+      const v = r as typeof r & Partial<VerifiedResult>;
       logTts({ at: new Date().toISOString(), lang: l, voice: label, chars: t.length, audioSec: r.audioSec, rmsDb: r.rmsDb, ok: v.ok,
-        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci, heard: v.heard, heardCer: v.heardCer });
+        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci, heard: v.heard, heardCer: v.heardCer,
+        played: v.played, genMs: v.trail?.map(a => Math.round(a.genMs)), kernel: codecUsed.current || undefined });
+      if (v.ok === false) {
+        // Fail closed: the broken take was not played. Say so and offer a bounded retry.
+        setErr(`${LANG_LABEL[l]} ${label}: ${v.failure ?? '합성 검사 실패'}\n버린 이유: ${(v.rejected ?? []).join(', ')}`);
+        setRetryReq({ t, l, sel, useLaci });
+      }
       await record('tts', { ...r, lang: l, voice: label, chars: t.length, prebufferSec: prebuf, seed: seed ?? 1234, crossOriginDuring: net });
     } catch (e) {
       setErr(String(e) + (ttsFatal() ? `\n엔진: ${ttsFatal()}` : ''));
@@ -163,7 +171,7 @@ export function TtsPanel() {
   };
 
   const speak = async (t: string, l: Lang) => {
-    setBusy(true); setErr(null);
+    setBusy(true); setErr(null); setRetryReq(null);
     await speakOnce(t, l, voiceSel, laci);
     setBusy(false);
   };
@@ -270,6 +278,13 @@ export function TtsPanel() {
           <button className="chip" disabled={!ttsLoaded || busy} onClick={zhDiag}>중국어 진단(A~F)</button>
         </div>
         <textarea rows={2} value={text} onChange={e => setText(e.target.value)} />
+        {retryReq && <div className="row">
+          <p className="error">마지막 합성은 검사에 모두 실패해 재생하지 않았습니다({LANG_LABEL[retryReq.l]}).</p>
+          <button disabled={!ttsLoaded || busy} onClick={async () => {
+            const q = retryReq; setBusy(true); setErr(null); setRetryReq(null);
+            await speakOnce(q.t, q.l, q.sel, q.useLaci, Math.floor(Math.random() * 1e6)); setBusy(false);
+          }}>↻ 다시 시도</button>
+        </div>}
         <div className="row">
           <button disabled={!ttsLoaded || busy} onClick={() => speak(text, lang)}>{busy ? '합성 중…' : '▶ 합성·재생'}</button>
           <button disabled={!ttsLoaded || busy} onClick={async () => { for (const l of LANGS) await speak(SENTENCES[4][l], l); }}>4개 언어 연속 테스트</button>
@@ -289,7 +304,7 @@ export function TtsPanel() {
               <td className={r.rmsDb < -45 ? 'bad' : 'ok'}>{r.rmsDb.toFixed(0)} dB{r.rmsDb < -45 ? <div>거의 무음</div> : null}{r.nonFinite ? <div className="bad">깨진 값 {r.nonFinite}</div> : null}</td>
               <td className={r.underruns ? 'bad' : 'ok'}>{r.underruns}회{r.gapSec > 0.05 ? ` (${r.gapSec.toFixed(1)} s)` : ''}</td>
               <td>{r.laci ? 'O' : 'X'}{r.capped ? <div className="bad">길이 제한 도달</div> : null}</td>
-              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? '통과' : '실패'} ({r.attempts}번째){r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}
+              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? `통과 (${r.attempts}번째)` : `실패 · 재생 안 함 (${r.attempts}번 시도)`}{r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}
                 {(r as { heardCer?: number }).heardCer != null && <div className="note">알아들음 {Math.round((1 - (r as { heardCer: number }).heardCer) * 100)}%: {(r as { heard?: string }).heard}</div>}</td>
               <td className={r.net ? 'bad' : 'ok'}>{r.net}</td></tr>
           ))}</tbody>

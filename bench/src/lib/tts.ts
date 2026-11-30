@@ -3,6 +3,7 @@
 import { CODES, type Lang } from '../data/languages';
 import { audioContext, concat, playPcm, StreamPlayer } from './audio';
 import { ZONOS_BASE } from './models';
+import { runVerified, type Attempt, type Heard } from './takeCheck';
 
 interface EngineModule {
   engine: {
@@ -224,42 +225,28 @@ export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts
   };
 }
 
-/** Speaking rates measured on the Galaxy S22 Ultra with the default voices (chars per second, 2026-11-27). */
-const CHARS_PER_SEC: Record<Lang, number> = { ko: 5.5, ja: 7.5, en: 14, zh: 5.5 };
-
-export function expectedSec(text: string, lang: Lang): number {
-  return [...text.replace(/\s+/g, ' ')].length / CHARS_PER_SEC[lang];
-}
-
-/** Why a take is rejected, or null when it looks like a complete, audible reading of the text. */
-export function takeProblem(r: TtsResult, text: string, lang: Lang): string | null {
-  const exp = expectedSec(text, lang);
-  if (r.nonFinite > 0) return '깨진 값';
-  if (r.rmsDb < -40) return '무음';
-  if (r.capped) return '늘어짐(상한 도달)';
-  if (r.audioSec < Math.max(0.5, exp * 0.6 - 0.3)) return `잘림(${r.audioSec.toFixed(1)}s, 예상 ${exp.toFixed(1)}s)`;
-  if (r.audioSec > exp * 1.8 + 1) return `늘어짐(${r.audioSec.toFixed(1)}s, 예상 ${exp.toFixed(1)}s)`;
-  return null;
-}
+export { expectedSec, takeProblem, MAX_CER } from './takeCheck';
+export type { Attempt } from './takeCheck';
 
 export interface VerifiedResult extends TtsResult {
   attempts: number;
-  rejected: string[];       // why earlier takes were thrown away
-  ok: boolean;              // false when every attempt failed (the last take is played anyway)
-  readyMs: number;          // request → verified take ready to play (all attempts)
-  heard?: string;           // what on-device speech recognition understood in the played take
+  rejected: string[];       // why takes were thrown away
+  ok: boolean;              // false when every attempt failed
+  played: boolean;          // fail closed: a failed take is never played
+  failure?: string;         // actionable message when !ok
+  trail: Attempt[];         // per-attempt diagnostics (numbers only)
+  readyMs: number;          // request → verified take ready to play, or → giving up
+  heard?: string;           // what on-device speech recognition understood in the passed (or best failed) take
   heardCer?: number;        // its character error rate against the text (0 = every character right)
   checkMs?: number;         // time spent on recognition checks
 }
 
-export type Verifier = (pcm: Float32Array) => Promise<{ text: string; cer: number; ms: number }>;
-/** A take whose recognition misses more than this share of characters is treated as unintelligible. */
-export const MAX_CER = 0.4;
+export type Verifier = (pcm: Float32Array) => Promise<Heard>;
 
 /**
- * "Stable mode": generate the whole take without playing it, check length/loudness, retry with a new seed when
- * it is truncated, runaway or silent, then play the first good take. Costs latency (no streaming) but the
- * listener never hears a broken take. Workaround for unstable generation on some phone GPUs.
+ * "Stable mode": generate the whole take without playing it, check length/loudness (and content when `verify` is
+ * given), retry with a new seed (bounded), then play the first good take. If every attempt fails, NOTHING is played
+ * (fail closed) and the result carries `ok: false, played: false, failure`. Costs latency (no streaming).
  */
 export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef,
   opts: { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier } = {}): Promise<VerifiedResult> {
@@ -267,35 +254,14 @@ export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceR
   // from a user gesture, and the take is played seconds later, after generation and checks.
   if (opts.play !== false) await audioContext();
   const t0 = performance.now();
-  const rejected: string[] = [];
-  const max = opts.maxAttempts ?? 4;
-  let last: TtsResult | null = null;
-  // Best take so far when every attempt fails: the one recognition understood best.
-  let best: { r: TtsResult; heard?: { text: string; cer: number } } | null = null;
-  let checkMs = 0;
-  for (let i = 0; i < max; i++) {
-    const r = await synthesize(text, lang, voice, { play: false, keepPcm: true, laci: opts.laci, seed: (opts.seed ?? 1234) + i * 7919, signal: opts.signal });
-    last = r;
-    let prob = takeProblem(r, text, lang);
-    let heard: { text: string; cer: number } | undefined;
-    if (!prob && opts.verify && r.pcm) {
-      const h = await opts.verify(r.pcm);
-      checkMs += h.ms;
-      heard = { text: h.text, cer: h.cer };
-      if (h.cer > MAX_CER) prob = `알아듣기 어려움(${Math.round((1 - h.cer) * 100)}%: "${h.text.slice(0, 30)}")`;
-    }
-    if (!prob) {
-      const readyMs = performance.now() - t0;
-      if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE);
-      return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
-        heard: heard?.text, heardCer: heard?.cer, checkMs };
-    }
-    rejected.push(prob);
-    if (heard && (!best?.heard || heard.cer < best.heard.cer)) best = { r, heard };
-  }
-  const pick = best ?? { r: last! };
-  const readyMs = performance.now() - t0;
-  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE);
-  return { ...pick.r, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
-    heard: pick.heard?.text, heardCer: pick.heard?.cer, checkMs };
+  const o = await runVerified(text, lang, {
+    synth: i => synthesize(text, lang, voice, { play: false, keepPcm: true, laci: opts.laci, seed: (opts.seed ?? 1234) + i * 7919, signal: opts.signal }),
+    verify: opts.verify,
+    play: opts.play !== false ? pcm => playPcm(pcm, SAMPLE_RATE) : undefined,
+  }, opts.maxAttempts);
+  const base: TtsResult = o.take ?? { ttfaMs: -1, firstPlayMs: null, totalMs: 0, audioSec: 0, rtf: NaN, playbackEndMs: null,
+    underruns: 0, gapSec: 0, laci: opts.laci ?? true, capped: false, rmsDb: -120, peak: 0, nonFinite: 0 };
+  return { ...base, pcm: undefined, attempts: o.attempts, rejected: o.rejected, ok: o.ok, played: o.played, failure: o.failure,
+    trail: o.trail, readyMs: o.readyMs, firstPlayMs: o.played ? o.readyMs : null, playbackEndMs: o.played ? performance.now() - t0 : null,
+    heard: o.heard, heardCer: o.heardCer, checkMs: o.checkMs };
 }
