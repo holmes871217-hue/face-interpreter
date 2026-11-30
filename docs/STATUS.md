@@ -112,6 +112,13 @@
 - 가설: 언어가 아니라 **목소리(임베딩)에 따라** 휴대폰 GPU 계산이 망가짐(Seoyeon은 항상 정상) [추측].
 - 조치: "목소리 비교" 버튼(zh: Seoyeon/Meilin/Haoran, en: Seoyeon/Savannah, 각 2회 시도), Whisper 출력 길이 제한(음성 1초당 12토큰).
 
+## dbe01b4 원클릭 재측정 (갤럭시, 2026-11-30 11:55)
+- 엔진 로드 9 s(tuned, 코덱 gemm_h8_r2_8x8 / gemm_h8_r4_8x8), 에러 없음.
+- ko(Seoyeon) 92%, ja(Seoyeon) 91% — 또 동일한 받아쓰기 → 안정적으로 정상.
+- en(Savannah): 3번 버림(16%/20%/6%, "Like, subscribe." 등), 4번째 65%("I'm a form-capped and fronkianuts…"), 준비 28.7 s → 사실상 실패.
+- zh(Meilin): 1번째 통과 72%(앞부분 "很酷本寒霧"이 틀림, 뒷부분 "花生过敏所以不能吃含有花生的食"는 맞음). 지난번은 4/4 실패 → 들쭉날쭉.
+- "목소리 비교"는 아직 안 누름(원클릭만 실행됨) → 소유자에게 재요청.
+
 ## 지금 기다리는 것
 - 소유자: Zyphra 공식 체험 페이지(https://zyphra.com/zonos3-mini/localplayground)에서 같은 중국어 문장 3회 → 공식 페이지도 같은 증상인지 확인
 - 소유자 음성 등록 후 중국어 합성(실제 앱에서 쓸 방식)
