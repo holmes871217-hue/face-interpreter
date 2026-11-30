@@ -91,6 +91,25 @@ export function TtsPanel() {
   const [retryBanner] = useState(() => gpuRetryCount());
   useEffect(() => { if (retryBanner > 0 && !ttsLoaded) void load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Voice vs language: the same zh and en sentences with the Korean voice that works on the phone and with the
+   *  language's own default voices. Two attempts each, with the content check. */
+  const voiceCompare = async () => {
+    setErr(null);
+    try { await audioContext(); } catch (e) { logError('오디오 시작', e); }
+    setBusy(true);
+    logNote('목소리 비교 시작');
+    if (!ttsLoaded && !(await load())) { setBusy(false); return; }
+    try { for (const l of ['zh', 'en'] as Lang[]) await ensureChecker(l); } catch (e) { logError('음성 인식 준비', e); }
+    const seoyeon = 'default:' + AUTO_VOICE.ko;
+    const plan: [Lang, string][] = [
+      ['zh', seoyeon], ['zh', 'default:' + AUTO_VOICE.zh], ['zh', 'default:default_d8a9b688b64e638d'],
+      ['en', seoyeon], ['en', 'default:' + AUTO_VOICE.en],
+    ];
+    for (const [l, sel] of plan) await speakOnce(SENTENCES[4][l], l, sel, laci, undefined, '', 2);
+    logNote('목소리 비교 끝');
+    setBusy(false);
+  };
+
   /** One tap: unlock audio, load the engine if needed, then read the same sentence in all four languages (stable mode). */
   const oneTap = async () => {
     setErr(null);
@@ -115,13 +134,13 @@ export function TtsPanel() {
     return profiles.find(p => p.id === sel)?.name ?? sel;
   };
 
-  const speakOnce = async (t: string, l: Lang, sel: string, useLaci: boolean, seed?: number, tag = '') => {
+  const speakOnce = async (t: string, l: Lang, sel: string, useLaci: boolean, seed?: number, tag = '', maxAttempts?: number) => {
     const ref = voiceRefOf(sel, profiles);
     if (!ref) { setErr('출력 목소리를 선택하세요'); return; }
     const seq = currentSeq();
     try {
       const r = stable
-        ? await synthesizeVerified(t, l, ref, { laci: useLaci, seed, verify: verifyOn ? pcm => checkTake(pcm, t, l) : undefined })
+        ? await synthesizeVerified(t, l, ref, { laci: useLaci, seed, maxAttempts, verify: verifyOn ? pcm => checkTake(pcm, t, l) : undefined })
         : await synthesize(t, l, ref, { play: true, laci: useLaci, prebufferSec: prebuf, seed });
       await new Promise(res => setTimeout(res, 300));
       const net = entriesSince(seq).filter(e => !e.sameOrigin).length;
@@ -205,6 +224,7 @@ export function TtsPanel() {
         {retryBanner > 0 && <p className="error">그래픽 칩 오류로 페이지를 자동 재시작했습니다({retryBanner}번째). 엔진 준비가 끝나면 원클릭 테스트를 다시 눌러 주세요.</p>}
         <p className="note">한 번 누르면 엔진을 준비하고(처음 한 번만 몇 분) 같은 문장을 한국어·일본어·영어·중국어로 차례로 들려줍니다. 끝나면 맨 위 <b>📋 결과 복사</b>를 눌러 Claude 대화창에 붙여넣기 하세요.</p>
         <button className="big" disabled={busy || !!prog} onClick={oneTap}>{busy || prog ? '진행 중… 화면을 켜 두세요' : '▶ 원클릭 테스트'}</button>
+        <button disabled={busy || !!prog} onClick={voiceCompare}>목소리 비교 (중국어·영어를 한국어 목소리로도)</button>
         {prog && <Progress loaded={prog.loaded} total={prog.total} label={prog.models.join('+')} />}
         {prog && stage && <p className="note">엔진 단계: {stage}</p>}
         <div className="row">

@@ -34,7 +34,11 @@ self.onmessage = async (e: MessageEvent<In>) => {
       if (!p) throw new Error('model not loaded: ' + m.repo);
       const t0 = performance.now();
       const opts: Record<string, unknown> = {};
-      if (m.kind === 'whisper') { opts.language = m.language; opts.task = 'transcribe'; }
+      if (m.kind === 'whisper') {
+        opts.language = m.language; opts.task = 'transcribe';
+        // Cap output by audio length: on noise Whisper can emit long junk ("6-6-6-…") and take tens of seconds.
+        opts.max_new_tokens = Math.max(24, Math.ceil((m.audio.length / 16000) * 12));
+      }
       else {
         // Moonshine: cap generated tokens by audio length (model card: ~13 tokens/s) to avoid repetition loops.
         opts.max_new_tokens = Math.max(16, Math.ceil((m.audio.length / 16000) * 13));
