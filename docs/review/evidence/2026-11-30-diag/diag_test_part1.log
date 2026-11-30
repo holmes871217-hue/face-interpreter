@@ -1,0 +1,8 @@
+[diag-test] old engine diag-off {"en":{"status":200,"samples":185220,"sha":"c96f5f795398fb3e"},"zh":{"status":200,"samples":152880,"sha":"d4fabbaf2afc423f"}}
+[diag-test] new diag-off en {"status":200,"samples":185220,"sha":"c96f5f795398fb3e"}
+[diag-test] new diag-off zh {"status":200,"samples":152880,"sha":"d4fabbaf2afc423f"}
+FAILED page.evaluate: Error: TTS engine not loaded
+    at engineDiag (http://localhost:4173/src/lib/tts.ts?t=1796029725495:58:19)
+    at Module.runDiagCase (http://localhost:4173/src/lib/diag.ts:15:9)
+    at eval (eval at evaluate (:311:30), <anonymous>:15:25)
+    at async <anonymous>:337:30
