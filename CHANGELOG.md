@@ -6,7 +6,10 @@
 ## [작업 브랜치 `work/agent-docs-repro-20261130`] — 미반영 (기준: main `6767839`)
 - 관리 문서 초안 추가: `PROJECT.md`, `AGENTS.md`, `TASKS.md`, `HANDOVER.md`, `CHANGELOG.md`
 - `CLAUDE.md`: 역할 분담과 "main 반영은 승인 뒤" 규칙을 맨 앞에 추가(기존 내용은 그대로 둠)
-- `docs/review/2026-11-30-review-request.md`: 영·중 합성 재현 결과, 검수 근거, 모바일 UI 시안 3개 제작 계획
+- `AGENTS.md`: 결과 복사 예외는 합성 테스트만(실사용 원문·번역문 제외), 작업 상태 알림 규칙
+- `design/mockups/`: 모바일 UI 시안 3개 초안(대화 우선형·마주보기형·카메라 우선형) + 스크린샷
+- `docs/review/2026-11-30-review-request.md`: 영·중 합성 재현 결과(개발 서버 16/16 통과 vs 갤럭시), 갤럭시 지연 실측, UI 시안
+- `docs/review/evidence/2026-11-30-enzh/`: 재현 시험 스크립트·로그·결과
 - 앱 코드 변경 없음
 
 ## 2026-11-30 (main, 배포됨)
