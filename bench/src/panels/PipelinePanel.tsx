@@ -4,6 +4,7 @@ import { MicCapture, resample, trimToSpeech } from '../lib/audio';
 import { ASR_CANDIDATES, MT_CANDIDATES, runAsr, translate } from '../lib/engines';
 import { currentSeq, entriesSince } from '../lib/net';
 import { synthesizeVerified } from '../lib/tts';
+import { ttsStatus } from '../lib/verify';
 import { fmtMs, record, setState, useStore } from '../store';
 import { ErrorBox, Section } from '../ui';
 import { useVoiceProfiles, voiceRefOf } from './TtsPanel';
@@ -13,6 +14,8 @@ interface Turn {
   id: number; side: 'A' | 'B'; src: Lang; tgt: Lang; source: string; translation: string; voice: string;
   t: { endDetect: number | null; prep: number; asr: number; mt: number; ttfa: number; firstPlay: number | null; toFirstAudio: number | null; toPlaybackEnd: number | null };
   net: number; status: string;
+  /** Stable mode rejected every take: nothing was played, the translation text stays shown, a retry is offered. */
+  ttsFailed?: boolean; vsel: string;
 }
 
 export function PipelinePanel() {
@@ -52,7 +55,7 @@ export function PipelinePanel() {
     const ref = voiceRefOf(vsel, profiles) ?? { kind: 'auto' as const };
     const seq = currentSeq();
     const t: Turn['t'] = { endDetect: null, prep: 0, asr: 0, mt: 0, ttfa: 0, firstPlay: null, toFirstAudio: null, toPlaybackEnd: null };
-    const row: Turn = { id: nextId.current++, side: s, src, tgt, source: '', translation: '', voice: ref.kind, t, net: 0, status: '' };
+    const row: Turn = { id: nextId.current++, side: s, src, tgt, source: '', translation: '', voice: ref.kind, t, net: 0, status: '', vsel };
     try {
       setPhase('listening');
       cap.current = new MicCapture({ vad: true, hangoverMs, maxMs: 20000, onLevel: r => setLevel(r) });
@@ -84,7 +87,8 @@ export function PipelinePanel() {
       t.firstPlay = tr.firstPlayMs;
       t.toFirstAudio = tr.firstPlayMs != null ? tTts - tEnd + tr.firstPlayMs : null;
       t.toPlaybackEnd = tr.playbackEndMs != null ? tTts - tEnd + tr.playbackEndMs : null;
-      row.status = tr.ok ? `재생 완료${tr.attempts > 1 ? ` (${tr.attempts}번째 합성 사용)` : ''}` : `재생(검사 실패: ${tr.rejected.join(', ')})`;
+      row.status = ttsStatus(tr);
+      row.ttsFailed = !tr.ok;
     } catch (e) {
       row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
       if (!String(e).includes('중단')) setErr(String(e));
@@ -93,6 +97,33 @@ export function PipelinePanel() {
     row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
     upsert(row);
     await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
+    setPhase('idle'); setSide(null); abort.current = null;
+  };
+
+  /** Re-synthesize a turn whose speech failed every check, keeping its recognized and translated text. */
+  const retryTts = async (prev: Turn) => {
+    if (phase !== 'idle') return;
+    setErr(null); setSide(prev.side);
+    const row: Turn = { ...prev, t: { ...prev.t }, status: '음성 다시 만드는 중…' };
+    upsert(row);
+    const ref = voiceRefOf(row.vsel, profiles) ?? { kind: 'auto' as const };
+    const seq = currentSeq();
+    try {
+      setPhase('speaking');
+      abort.current = new AbortController();
+      // A different seed range from the first round, so the retry does not regenerate the same rejected takes.
+      const tr = await synthesizeVerified(row.translation, row.tgt, ref, { signal: abort.current.signal, seed: 1234 + Math.floor(Math.random() * 1e6) });
+      row.t.ttfa = tr.ttfaMs; row.t.firstPlay = tr.firstPlayMs; row.t.toFirstAudio = null; row.t.toPlaybackEnd = null;
+      row.status = '(재시도) ' + ttsStatus(tr);
+      row.ttsFailed = !tr.ok;
+    } catch (e) {
+      row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
+      if (!String(e).includes('중단')) setErr(String(e));
+    }
+    await new Promise(res => setTimeout(res, 300));
+    row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
+    upsert(row);
+    await record('pipeline', { ...row, retry: true, asr: asr.id, mt: mt.id, pivot: mtPivot });
     setPhase('idle'); setSide(null); abort.current = null;
   };
 
@@ -140,6 +171,8 @@ export function PipelinePanel() {
             <div className="who">{r.side} 측 · {r.src}→{r.tgt} · 목소리: {r.voice === 'embedding' ? '등록 프로필' : '기본'} · {r.status || '진행 중'}</div>
             <div className="src">{r.source}</div>
             <div className="dst">{r.translation}</div>
+            {r.ttsFailed && <div className="row"><span className="bad">음성 없음(검사 실패)</span>
+              <button disabled={busy || !ready} onClick={() => retryTts(r)}>음성 다시 시도</button></div>}
             <div className="timing">
               종료감지 {fmtMs(r.t.endDetect)} · 전처리 {fmtMs(r.t.prep)} · ASR {fmtMs(r.t.asr)} · 번역 {fmtMs(r.t.mt)} · TTS 첫 음성 {fmtMs(r.t.ttfa)} ·
               <b> 말 끝→첫 소리 {fmtMs(r.t.toFirstAudio != null && r.t.endDetect != null ? r.t.toFirstAudio + r.t.endDetect : r.t.toFirstAudio)}</b>

@@ -6,6 +6,8 @@ export interface TtsLine {
   at: string; lang: string; voice: string; chars: number; audioSec: number; rmsDb: number; ok?: boolean;
   attempts?: number; rejected?: string[]; readyMs?: number; ttfaMs: number; rtf: number; laci: boolean;
   heard?: string; heardCer?: number;
+  played?: boolean;                  // stable mode: false when every take failed and nothing was played (fail-closed)
+  bestHeard?: string; bestCer?: number; // diagnostics when every take failed: the best-recognized discarded take
 }
 
 // Kept in sessionStorage so the report survives an automatic reload after a GPU crash (same tab only).
@@ -74,10 +76,11 @@ export function buildReport(device: DeviceReport | null): string {
   if (tts.length) {
     L.push('합성(언어 목소리 | 길이 음량 | 검사 | 준비/첫소리):');
     for (const t of tts) {
-      const check = t.ok == null ? '스트리밍' : t.ok ? `통과${t.attempts! > 1 ? `(${t.attempts}번째)` : ''}` : '실패';
+      const check = t.ok == null ? '스트리밍' : t.ok ? `통과${t.attempts! > 1 ? `(${t.attempts}번째)` : ''}` : t.played === false ? '실패·재생 안 함' : '실패';
       const rej = t.rejected?.length ? ` 버림[${t.rejected.join('; ')}]` : '';
       const time = t.readyMs != null ? `${(t.readyMs / 1000).toFixed(1)}s` : `${(t.ttfaMs / 1000).toFixed(1)}s`;
-      const heard = t.heardCer != null ? ` | 알아들음 ${Math.round((1 - t.heardCer) * 100)}% "${(t.heard ?? '').slice(0, 40)}"` : '';
+      const heard = t.heardCer != null ? ` | 알아들음 ${Math.round((1 - t.heardCer) * 100)}% "${(t.heard ?? '').slice(0, 40)}"`
+        : t.bestCer != null ? ` | 최고 알아들음 ${Math.round((1 - t.bestCer) * 100)}% "${(t.bestHeard ?? '').slice(0, 40)}"(버림)` : '';
       L.push(`- ${t.lang} ${t.voice} | ${t.audioSec.toFixed(1)}s ${t.rmsDb.toFixed(0)}dB | ${check}${rej} | ${time}${t.laci ? '' : ' LACI끔'}${heard}`);
     }
   }

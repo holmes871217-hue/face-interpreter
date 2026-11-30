@@ -5,7 +5,7 @@ import { encodeWav, MicCapture } from '../lib/audio';
 import { voices as voiceDb, type VoiceProfile } from '../lib/db';
 import { ZONOS_SIZES_MB } from '../lib/models';
 import { currentSeq, entriesSince } from '../lib/net';
-import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VoiceRef } from '../lib/tts';
+import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VerifiedResult, type VoiceRef } from '../lib/tts';
 import { fmtMs, record, setState, useStore } from '../store';
 import { clearGpuRetry, gpuRetryCount, logError, logNote, logTts, scheduleGpuRetry } from '../lib/report';
 import { audioContext } from '../lib/audio';
@@ -41,7 +41,7 @@ export function TtsPanel() {
   const [prebuf, setPrebuf] = useState(0.4);
   const [lang, setLang] = useState<Lang>('ja');
   const [text, setText] = useState(SENTENCES[0].ja);
-  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean; heard?: string; heardCer?: number })[]>([]);
+  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean; played?: boolean; heard?: string; heardCer?: number; bestFailed?: VerifiedResult['bestFailed'] })[]>([]);
   const [busy, setBusy] = useState(false);
 
   // enrolment
@@ -151,9 +151,10 @@ export function TtsPanel() {
       const net = entriesSince(seq).filter(e => !e.sameOrigin).length;
       const label = `${tag}${voiceLabel(sel, l)}${seed != null ? ` #${seed}` : ''}`;
       setResults(x => [{ ...r, lang: l, voice: label, text: t, net }, ...x]);
-      const v = r as typeof r & { attempts?: number; rejected?: string[]; ok?: boolean; readyMs?: number; heard?: string; heardCer?: number };
-      logTts({ at: new Date().toISOString(), lang: l, voice: label, chars: t.length, audioSec: r.audioSec, rmsDb: r.rmsDb, ok: v.ok,
-        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci, heard: v.heard, heardCer: v.heardCer });
+      const v = r as Partial<VerifiedResult>;
+      logTts({ at: new Date().toISOString(), lang: l, voice: label, chars: t.length, audioSec: r.audioSec, rmsDb: r.rmsDb, ok: v.ok, played: v.played,
+        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci, heard: v.heard, heardCer: v.heardCer,
+        bestHeard: v.bestFailed?.heard, bestCer: v.bestFailed?.heardCer });
       await record('tts', { ...r, lang: l, voice: label, chars: t.length, prebufferSec: prebuf, seed: seed ?? 1234, crossOriginDuring: net });
     } catch (e) {
       setErr(String(e) + (ttsFatal() ? `\n엔진: ${ttsFatal()}` : ''));
@@ -289,8 +290,10 @@ export function TtsPanel() {
               <td className={r.rmsDb < -45 ? 'bad' : 'ok'}>{r.rmsDb.toFixed(0)} dB{r.rmsDb < -45 ? <div>거의 무음</div> : null}{r.nonFinite ? <div className="bad">깨진 값 {r.nonFinite}</div> : null}</td>
               <td className={r.underruns ? 'bad' : 'ok'}>{r.underruns}회{r.gapSec > 0.05 ? ` (${r.gapSec.toFixed(1)} s)` : ''}</td>
               <td>{r.laci ? 'O' : 'X'}{r.capped ? <div className="bad">길이 제한 도달</div> : null}</td>
-              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? '통과' : '실패'} ({r.attempts}번째){r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}
-                {(r as { heardCer?: number }).heardCer != null && <div className="note">알아들음 {Math.round((1 - (r as { heardCer: number }).heardCer) * 100)}%: {(r as { heard?: string }).heard}</div>}</td>
+              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? `통과 (${r.attempts}번째)` : `실패 — 재생 안 함 (${r.attempts}번 시도)`}{r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}
+                {r.heardCer != null && <div className="note">알아들음 {Math.round((1 - r.heardCer) * 100)}%: {r.heard}</div>}
+                {r.ok === false && r.bestFailed?.heardCer != null && <div className="note">버린 것 중 최고 {Math.round((1 - r.bestFailed.heardCer) * 100)}%: {r.bestFailed.heard}</div>}
+                {r.ok === false && <div><button className="chip" disabled={busy} onClick={() => speak(r.text, r.lang)}>다시 합성</button></div>}</td>
               <td className={r.net ? 'bad' : 'ok'}>{r.net}</td></tr>
           ))}</tbody>
         </table>
