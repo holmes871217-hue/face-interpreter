@@ -22,4 +22,14 @@
 - Reason: on a Galaxy S22 Ultra (Adreno 7xx, Chrome 158) start-up lost the GPU device (VK_ERROR_DEVICE_LOST)
   right after all weights were loaded, repeatedly.
 
-To rebuild: apply the patch in `servers/web`, then `pnpm gen:api && npx vite build`, copy `dist/*.js` here.
+`patches/0002-diagnostic-trace.patch` (on top of 0001), 2026-11-30:
+
+- `engine.diag(on)`: while on, the worker records a numbers-only trace of each generation: per prefill the slot, row
+  count and FNV-1a hashes of the input ids and conditioning; per sampled frame its stream row, sampled ids, top-2
+  logit ids/values per codebook (CFG-combined when guided), per-codebook logit sums and the LACI probe argmax.
+  `diag(false)` stops and returns the trace. Used only by `bench/src/lib/diag.ts` with fixed built-in examples.
+- While off (the default) the code paths are the original ones: no extra GPU reads, same submissions.
+  Dev-server check (PCM before/after the patch, diagnostics off and on): `docs/review/2026-11-30-diag-review.md`.
+- Purpose: find the first step at which a phone GPU's generation parts from the dev-server reference.
+
+To rebuild: apply 0001 then 0002 in `servers/web`, then `pnpm gen:api && npx vite build`, copy `dist/*.js` here.

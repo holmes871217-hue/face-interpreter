@@ -1,0 +1,233 @@
+diff --git a/servers/web/src/backbone.ts b/servers/web/src/backbone.ts
+index 23c953e..6a678b3 100644
+--- a/servers/web/src/backbone.ts
++++ b/servers/web/src/backbone.ts
+@@ -22,6 +22,7 @@ import { ropeTable } from './gpu/rope';
+ import { GpuSampler, type SamplingSetup } from './gpu/sampler';
+ import { loadModel, type Model, type Progress } from './gpu/weights';
+ import { clipWindow } from './probe';
++import { diag, diagHashCond, diagHashIds, diagProbeArgmax, diagPush, diagSummary } from './diag';
+ import { modelHp, type Conditioning, type ModelHp } from './prompt';
+ 
+ export const N_LAYER = 11;
+@@ -438,6 +439,7 @@ export class Backbone {
+     if (!Number.isInteger(n0) || n0 < 1) throw new Error('empty prompt');
+     if (n0 > CONTEXT_CAPACITY) throw new Error(`prompt has ${n0} rows; maximum is ${CONTEXT_CAPACITY}`);
+     checkConditioning(ids, n0, cond, this.hp);
++    if (diag.on) diagPush({ k: 'p', slot, rows: n0, ids: diagHashIds(ids), cond: diagHashCond(cond) });
+     const gpu = this.gpu;
+     const chunk = opts.capture ? n0 : Math.max(1, opts.chunk ?? CHUNK);
+     const adhoc = new Map<number, { prog: Program; ids: GPUBuffer; logits: GPUBuffer; caps: Capture[] | null }>();
+@@ -587,6 +589,7 @@ export class Backbone {
+   /** Starts a request's GPU sampling (sample.wgsl): its random stream, repetition history and CFG scale (non-null:
+    *  stepSample runs both slots). */
+   startSampling(s: SamplingSetup): void {
++    diag.cfg = s.cfgScale;
+     this.sampler.start(s);
+   }
+ 
+@@ -594,6 +597,7 @@ export class Backbone {
+    *  get the audio pad); the frame (+ text pad) becomes the next decode input. Returns the ids [NCB + 1]. */
+   async sampleFirst(row: number): Promise<Int32Array> {
+     const smp = this.sampler.next(row);
++    if (diag.on) return this.diagSample(row, enc => smp.encode(enc), [], 0).then(r => r.frame);
+     const out = await this.gpu.submitRead(enc => smp.encode(enc), [{ buf: this.ids, offset: 0, bytes: (NCB + 1) * 4 }]);
+     return new Int32Array(out[0].buffer);
+   }
+@@ -613,6 +617,17 @@ export class Backbone {
+     this.writeDyn(0, steer !== null);
+     if (pair) this.writeDyn(1, twinSteer !== null);
+     const smp = this.sampler.next(row, stopBias);
++    if (diag.on) {
++      const extra = textLen ? [{ buf: this.probeAcc, offset: 0, bytes: textLen * 4 }] : [];
++      const r = this.diagSample(row, enc => {   // encodes synchronously, before the counters move (as below)
++        this.decodeProg[0].encode(enc);
++        if (pair) this.decodeProg[1].encode(enc);
++        smp.encode(enc);
++      }, extra, textLen);
++      this.nPast[0]++;
++      if (pair) this.nPast[1]++;
++      return r;
++    }
+     const reads = [{ buf: this.ids, offset: 0, bytes: (NCB + 1) * 4 }];
+     if (textLen) reads.push({ buf: this.probeAcc, offset: 0, bytes: textLen * 4 });
+     const done = this.gpu.submitRead(enc => {
+@@ -626,6 +641,24 @@ export class Backbone {
+     return { frame: new Int32Array(out[0].buffer), probe: textLen ? out[1] : null };
+   }
+ 
++  /** [face-interpreter patch 0002] The same submission as sampleFirst / stepSample plus reads of the logits the
++   *  sampler used (both slots under CFG), summarised into the diagnostic trace. Logits are read-only to the sampler. */
++  private async diagSample(row: number, encode: (enc: GPUCommandEncoder) => void,
++                           extra: { buf: GPUBuffer; offset: number; bytes: number }[], textLen: number):
++      Promise<{ frame: Int32Array; probe: Float32Array | null }> {
++    const pair = this.sampler.guided;
++    const reads = [{ buf: this.ids, offset: 0, bytes: (NCB + 1) * 4 }, ...extra,
++      { buf: this.decodeLogits[0], offset: 0, bytes: this.logitsLen * 4 }];
++    if (pair) reads.push({ buf: this.decodeLogits[1], offset: 0, bytes: this.logitsLen * 4 });
++    const out = await this.gpu.submitRead(encode, reads);
++    const frame = new Int32Array(out[0].buffer);
++    const probe = textLen ? out[1] : null;
++    const li = 1 + extra.length;
++    const { top, sum } = diagSummary(out[li], pair ? out[li + 1] : null, this.hp.audioVocab, NCB);
++    diagPush({ k: 'f', row, ids: Array.from(frame), top, sum, probe: diagProbeArgmax(probe) });
++    return { frame, probe };
++  }
++
+   /** The speech-edit LM on this backbone's GPU weights: `edit` = the speech-edit adapter (model directory edit/: the
+    *  grown vocabulary rows and the adapter factors). Its own slots and programs; no second copy of the weights. */
+   withEdit(edit: Model): Backbone {
+diff --git a/servers/web/src/client.ts b/servers/web/src/client.ts
+index 2ae8fdd..5abf902 100644
+--- a/servers/web/src/client.ts
++++ b/servers/web/src/client.ts
+@@ -7,6 +7,7 @@ import { b64DecodeStrict } from './b64';
+ import { EDIT_MAX_SECONDS, REFERENCE_AUDIO_MAX_SECONDS, SAMPLE_RATE } from './generation';
+ import { fetchJson, modelsBaseUrl, type LoadProgress } from './gpu/weights';
+ import type { InMsg, OutMsg } from './worker';
++import type { DiagEvent } from './diag';
+ 
+ /** A model download readout: the models loading together, their bytes in (`loaded` of `total`) and how many of those
+  *  came over the network (`fetched`; the rest from Cache Storage), for a bar and a download-rate ETA. */
+@@ -38,6 +39,8 @@ let onProgress: ((p: Progress) => void) | null = null;
+ const fatalCbs: ((m: string) => void)[] = [];
+ const encoderCbs: ((p: Progress) => void)[] = [];
+ const stageCbs: ((s: string) => void)[] = [];
++const diagWait = new Map<number, (e: DiagEvent[]) => void>();
++let diagSeq = 0;
+ 
+ const send = (m: InMsg, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
+ 
+@@ -53,6 +56,10 @@ worker.onmessage = (ev: MessageEvent<OutMsg>) => {
+     case 'stage':
+       for (const cb of stageCbs) cb(m.stage);
+       break;
++    case 'diag':
++      diagWait.get(m.id)?.(m.events);
++      diagWait.delete(m.id);
++      break;
+     case 'ready':
+       ready = true;
+       initResolve?.();
+@@ -153,6 +160,12 @@ export const engine = {
+   onEncoderProgress(cb: (p: Progress) => void): void { encoderCbs.push(cb); },
+   /** [face-interpreter patch] Start-up steps as they begin ('gpu', 'weights', ..., '준비 완료'). */
+   onStage(cb: (s: string) => void): void { stageCbs.push(cb); },
++  /** [face-interpreter patch 0002] Diagnostic trace: diag(true) starts a fresh trace for the requests that follow,
++   *  diag(false) stops it and resolves with the recorded events (numbers only; see src/diag.ts). */
++  diag(on: boolean): Promise<DiagEvent[]> {
++    const id = ++diagSeq;
++    return new Promise(res => { diagWait.set(id, res); send({ type: 'diag', id, on }); });
++  },
+ };
+ 
+ /** The route's audio field of a JSON body decoded to 44.1 kHz mono (at most the route's maxSeconds) and the upload's
+diff --git a/servers/web/src/diag.ts b/servers/web/src/diag.ts
+new file mode 100644
+index 0000000..b12d3ef
+--- /dev/null
++++ b/servers/web/src/diag.ts
+@@ -0,0 +1,63 @@
++// [face-interpreter patch 0002] Diagnostic trace of one generation, for comparing two machines (e.g. a desktop
++// reference and a phone GPU) step by step. Off by default; while off, nothing here runs and no extra GPU reads are made.
++// Records only numbers: hashes of each prefill's input rows and conditioning, and per sampled frame its ids, a short
++// summary of the logits it was sampled from (top-2 ids and values per codebook, per-codebook sum) and the LACI probe
++// argmax. No text, audio or embedding values leave the worker.
++
++/** A prefill: slot, rows, FNV-1a hashes of the input ids and of the conditioning (speaker vector + buckets). */
++export interface DiagPrefill { k: 'p'; slot: number; rows: number; ids: number; cond: number }
++/** A sampled frame: stream row, sampled ids [NCB + 1], per codebook [top1 id, top1 value, top2 id, top2 value]
++ *  of the logits the sampler used (CFG-combined when guided), per-codebook logit sums, probe argmax (-1 = none). */
++export interface DiagFrame { k: 'f'; row: number; ids: number[]; top: number[]; sum: number[]; probe: number }
++export type DiagEvent = DiagPrefill | DiagFrame;
++
++export const diag = {
++  on: false,
++  events: [] as DiagEvent[],
++  /** CFG scale of the running request (null = conditional logits only), set when sampling starts. */
++  cfg: null as number | null,
++  /** Hard cap so a runaway request cannot grow the trace without bound. */
++  max: 6000,
++};
++
++export function diagPush(e: DiagEvent): void {
++  if (diag.events.length < diag.max) diag.events.push(e);
++}
++
++function fnv(bytes: Uint8Array, h = 0x811c9dc5): number {
++  for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
++  return h >>> 0;
++}
++const u8 = (a: ArrayBufferView) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
++
++export function diagHashIds(ids: Int32Array): number { return fnv(u8(ids)); }
++export function diagHashCond(c: { speakerRow: number; speaker: Float32Array | null; conditionRow: number; buckets: number[] }): number {
++  let h = fnv(u8(new Int32Array([c.speakerRow, c.conditionRow])));
++  if (c.speaker) h = fnv(u8(c.speaker), h);
++  return fnv(u8(Float64Array.from(c.buckets)), h);
++}
++
++/** Top-2 per codebook and per-codebook sums of `cond` (or of twin + cfg * (cond - twin) when guided). */
++export function diagSummary(cond: Float32Array, twin: Float32Array | null, vocab: number, ncb: number): { top: number[]; sum: number[] } {
++  const top: number[] = [], sum: number[] = [];
++  const s = twin && diag.cfg !== null ? diag.cfg : null;
++  for (let cb = 0; cb < ncb; cb++) {
++    let a1 = -1, v1 = -Infinity, a2 = -1, v2 = -Infinity, t = 0;
++    const o = cb * vocab;
++    for (let i = 0; i < vocab; i++) {
++      const v = s !== null ? Math.fround(twin![o + i] + Math.fround(s * Math.fround(cond[o + i] - twin![o + i]))) : cond[o + i];
++      if (Number.isFinite(v)) t += v;
++      if (v > v1) { a2 = a1; v2 = v1; a1 = i; v1 = v; } else if (v > v2) { a2 = i; v2 = v; }
++    }
++    top.push(a1, v1, a2, v2);
++    sum.push(t);
++  }
++  return { top, sum };
++}
++
++export function diagProbeArgmax(probe: Float32Array | null): number {
++  if (!probe || !probe.length) return -1;
++  let a = 0;
++  for (let i = 1; i < probe.length; i++) if (probe[i] > probe[a]) a = i;
++  return a;
++}
+diff --git a/servers/web/src/worker.ts b/servers/web/src/worker.ts
+index 577ed4c..0dfb9cf 100644
+--- a/servers/web/src/worker.ts
++++ b/servers/web/src/worker.ts
+@@ -28,7 +28,8 @@ export type InMsg =
+     type: 'req'; id: number; method: string; path: string; headers: Record<string, string>; body: ArrayBuffer | null;
+     pcm?: Float32Array; pcmSeconds?: number;
+   }
+-  | { type: 'abort'; id: number };
++  | { type: 'abort'; id: number }
++  | { type: 'diag'; id: number; on: boolean };
+ 
+ export type OutMsg =
+   | ({ type: 'progress' } & LoadProgress)
+@@ -37,7 +38,10 @@ export type OutMsg =
+   | { type: 'stage'; stage: string }
+   | { type: 'res'; id: number; status: number; headers: Record<string, string> }
+   | { type: 'chunk'; id: number; data: ArrayBuffer }
+-  | { type: 'end'; id: number };
++  | { type: 'end'; id: number }
++  | { type: 'diag'; id: number; events: DiagEvent[] };
++
++import { diag, type DiagEvent } from './diag';
+ 
+ const post = (m: OutMsg, transfer: Transferable[] = []) => self.postMessage(m, transfer);
+ 
+@@ -291,5 +295,13 @@ self.onmessage = (ev: MessageEvent<InMsg>) => {
+     queue = queue.then(() => serve(m));
+   } else if (m.type === 'abort') {
+     aborted.add(m.id);
++  } else if (m.type === 'diag') {
++    // [face-interpreter patch 0002] queued behind running requests: on = start a fresh trace, off = stop and return it
++    queue = queue.then(() => {
++      const events = diag.events;
++      diag.events = [];
++      diag.on = m.on;
++      post({ type: 'diag', id: m.id, events: m.on ? [] : events });
++    });
+   }
+ };

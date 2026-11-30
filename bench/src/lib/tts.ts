@@ -10,6 +10,8 @@ interface EngineModule {
     onFatal(cb: (m: string) => void): void;
     onEncoderProgress(cb: (p: { models: string[]; loaded: number; total: number; fetched: number }) => void): void;
     onStage?(cb: (s: string) => void): void;
+    /** Patch 0002: diagnostic trace on (fresh) / off (returns the events). See src/lib/diag.ts. */
+    diag?(on: boolean): Promise<EngineDiagEvent[]>;
   };
   localFetch(input: string, init?: RequestInit): Promise<Response>;
 }
@@ -58,6 +60,21 @@ export function loadTts(onProgress: (p: EngineProgress) => void, onEncoder?: (p:
 }
 
 export function ttsFatal() { return fatal; }
+
+/** One diagnostic event from the patched engine (numbers only): a prefill's input hashes or a sampled frame's ids,
+ *  top-2 logits per codebook, per-codebook logit sums and the LACI probe argmax. */
+export type EngineDiagEvent =
+  | { k: 'p'; slot: number; rows: number; ids: number; cond: number }
+  | { k: 'f'; row: number; ids: number[]; top: number[]; sum: number[]; probe: number };
+
+/** Turns the engine's diagnostic trace on (clearing it) or off (returning it). Only src/lib/diag.ts calls this. */
+let diagActive = false;
+export async function engineDiag(on: boolean): Promise<EngineDiagEvent[]> {
+  if (!mod) throw new Error('TTS engine not loaded');
+  if (!mod.engine.diag) throw new Error('이 엔진 빌드에는 진단 기능이 없습니다');
+  if (on) diagActive = true;
+  try { return await mod.engine.diag(on); } finally { if (!on) diagActive = false; }
+}
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   if (!mod) throw new Error('TTS engine not loaded');
@@ -155,9 +172,15 @@ export function frameCap(text: string, lang: Lang): number {
   return Math.ceil(15 * (2 + text.length / charsPerSec));
 }
 
-export interface SynthOptions { play: boolean; seed?: number; signal?: AbortSignal; laci?: boolean; prebufferSec?: number; keepPcm?: boolean }
+export interface SynthOptions {
+  play: boolean; seed?: number; signal?: AbortSignal; laci?: boolean; prebufferSec?: number; keepPcm?: boolean;
+  /** Set only by src/lib/diag.ts: the one request allowed while the engine trace is on. */
+  diagCase?: true;
+}
 
 export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions = { play: true }): Promise<TtsResult> {
+  // While the diagnostic trace is on, nothing but its fixed examples may be synthesized (no real conversation in a trace).
+  if (diagActive && !opts.diagCase) throw new Error('계산 비교 진단 중에는 다른 합성을 할 수 없습니다. 진단이 끝난 뒤 다시 시도하세요.');
   const cap = frameCap(text, lang);
   const body: Record<string, unknown> = {
     text, language: CODES.zonos[lang], stream: true, format: 'pcm', seed: opts.seed ?? 1234,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
 import { ENROLL_SCRIPT, SENTENCES } from '../data/sentences';
+import { compactTrace, compareTraces, describe, DIAG_CASES, loadReference, runDiagCase } from '../lib/diag';
 import { encodeWav, MicCapture } from '../lib/audio';
 import { voices as voiceDb, type VoiceProfile } from '../lib/db';
 import { ZONOS_SIZES_MB } from '../lib/models';
@@ -107,6 +108,38 @@ export function TtsPanel() {
     ];
     for (const [l, sel] of plan) await speakOnce(SENTENCES[4][l], l, sel, laci, undefined, '', 2);
     logNote('목소리 비교 끝');
+    setBusy(false);
+  };
+
+  /** Diagnostic (fixed synthetic examples only): each case twice, compared on the device with the dev-server reference
+   *  and with each other. Shows stage numbers and settings only. */
+  const [diagRows, setDiagRows] = useState<{ id: string; ref1: string; ref2: string; runs: string }[]>([]);
+  const runDiag = async () => {
+    setErr(null);
+    setBusy(true);
+    setDiagRows([]);
+    logNote('진단 시작: 고정 합성 예제 3개 × 2회, 서버 기준과 기기 안에서 비교');
+    if (!ttsLoaded && !(await load())) { setBusy(false); return; }
+    try {
+      const ref = await loadReference();
+      logNote(`진단 설정: 엔진 ${engineMode()}, 코덱 ${codecUsed.current || '?'}, LACI 켬, 시드 1234, 기준 ${ref.where} (${ref.engine})`);
+      for (const c of DIAG_CASES) {
+        setInfo(`진단 중: ${c.id} (${DIAG_CASES.indexOf(c) + 1}/${DIAG_CASES.length})…`);
+        const a = await runDiagCase(c.id);
+        const b = await runDiagCase(c.id);
+        const r = ref.cases[c.id]?.events;
+        const row = {
+          id: c.id,
+          ref1: r ? describe(compareTraces(r, compactTrace(a.events))) : '기준 없음',
+          ref2: r ? describe(compareTraces(r, compactTrace(b.events))) : '기준 없음',
+          runs: describe(compareTraces(a.events, b.events)),
+        };
+        setDiagRows(x => [...x, row]);
+        logNote(`진단 ${c.id}: 서버↔1회 ${row.ref1} | 서버↔2회 ${row.ref2} | 1회↔2회 ${row.runs}`);
+      }
+      logNote('진단 끝');
+    } catch (e) { logError('진단', e); setErr(String(e)); }
+    setInfo('');
     setBusy(false);
   };
 
@@ -230,6 +263,13 @@ export function TtsPanel() {
         <p className="note">한 번 누르면 엔진을 준비하고(처음 한 번만 몇 분) 같은 문장을 한국어·일본어·영어·중국어로 차례로 들려주고, 이어서 중국어·영어를 한국어 목소리로 한 번 더 들려줍니다(총 6개). 끝나면 맨 위 <b>📋 결과 복사</b>를 눌러 Claude 대화창에 붙여넣기 하세요.</p>
         <button className="big" disabled={busy || !!prog} onClick={oneTap}>{busy || prog ? '진행 중… 화면을 켜 두세요' : '▶ 원클릭 테스트'}</button>
         <button disabled={busy || !!prog} onClick={voiceCompare}>목소리 비교 (중국어·영어를 한국어 목소리로도)</button>
+        <button disabled={busy || !!prog} onClick={runDiag}>🔬 계산 비교 진단 (고정 예제, 약 1~2분)</button>
+        {diagRows.length > 0 && (
+          <table className="diag">
+            <thead><tr><th>예제</th><th>서버 기준 ↔ 1회</th><th>서버 기준 ↔ 2회</th><th>1회 ↔ 2회</th></tr></thead>
+            <tbody>{diagRows.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.ref1}</td><td>{r.ref2}</td><td>{r.runs}</td></tr>)}</tbody>
+          </table>
+        )}
         {prog && <Progress loaded={prog.loaded} total={prog.total} label={prog.models.join('+')} />}
         {prog && stage && <p className="note">엔진 단계: {stage}</p>}
         <div className="row">
