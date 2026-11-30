@@ -6,7 +6,7 @@ import { encodeWav, MicCapture } from '../lib/audio';
 import { voices as voiceDb, type VoiceProfile } from '../lib/db';
 import { ZONOS_SIZES_MB } from '../lib/models';
 import { currentSeq, entriesSince } from '../lib/net';
-import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VoiceRef } from '../lib/tts';
+import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, diagNeedsReset, embedVoice, engineMode, setEngineMode, type EngineMode, synthesizeVerified, listVoices, loadTts, synthesize, ttsFatal, type DefaultVoice, type EngineProgress, type TtsResult, type VoiceRef } from '../lib/tts';
 import { fmtMs, record, setState, useStore } from '../store';
 import { clearGpuRetry, gpuRetryCount, logError, logNote, logTts, scheduleGpuRetry } from '../lib/report';
 import { audioContext } from '../lib/audio';
@@ -264,6 +264,10 @@ export function TtsPanel() {
         <button className="big" disabled={busy || !!prog} onClick={oneTap}>{busy || prog ? '진행 중… 화면을 켜 두세요' : '▶ 원클릭 테스트'}</button>
         <button disabled={busy || !!prog} onClick={voiceCompare}>목소리 비교 (중국어·영어를 한국어 목소리로도)</button>
         <button disabled={busy || !!prog} onClick={runDiag}>🔬 계산 비교 진단 (고정 예제, 약 1~2분)</button>
+        {err && diagNeedsReset() && (
+          <p className="error">진단 기록을 끄지 못했습니다. 안전을 위해 다른 합성을 막아 두었습니다.
+            <button onClick={() => location.reload()}>엔진 다시 시작(페이지 새로고침)</button></p>
+        )}
         {diagRows.length > 0 && (
           <table className="diag">
             <thead><tr><th>예제</th><th>서버 기준 ↔ 1회</th><th>서버 기준 ↔ 2회</th><th>1회 ↔ 2회</th></tr></thead>

@@ -68,14 +68,20 @@ export type EngineDiagEvent =
   | { k: 'f'; row: number; ids: number[]; top: number[]; sum: number[]; probe: number };
 
 /** Turns the engine's diagnostic trace on (clearing it) or off (returning it). Only src/lib/diag.ts calls this. */
-/** Mutual exclusion between the diagnostic trace and ordinary synthesis:
- *  - while the trace is on (diagActive), synthesize() refuses everything but the diagnostic's own requests;
- *  - while ordinary synthesis runs (synthActive > 0), the trace cannot be switched on;
- *  - a failed or stuck switch-on never leaves diagActive set (ordinary synthesis must recover). */
-let diagActive = false;
+/** Mutual exclusion between the diagnostic trace and ordinary synthesis. The app tracks what it knows about the
+ *  engine worker's trace:
+ *  - 'off'     confirmed off (the worker answered a switch-off): ordinary synthesis may run;
+ *  - 'on'      switched on: only the diagnostic's own requests may run;
+ *  - 'unknown' a switch-off failed or timed out, or a failed switch-on could not be confirmed off: the worker may
+ *              still be tracing, so NOTHING may run until a switch-off is confirmed (retried before each request) or
+ *              the page (and with it the worker) is reloaded.
+ *  While ordinary synthesis runs (synthActive > 0) the trace cannot be switched on. */
+type TraceState = 'off' | 'on' | 'unknown';
+let trace: TraceState = 'off';
 let synthActive = 0;
 /** How long the engine may take to acknowledge diag on/off (it answers after requests already queued in the worker). */
 export const DIAG_ENGINE_TIMEOUT_MS = 60_000;
+export const DIAG_RESET_NEEDED = '계산 비교 진단을 끄지 못해 엔진이 아직 기록 중일 수 있습니다. 페이지를 새로고침해 엔진을 다시 시작하세요.';
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -83,30 +89,55 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(t));
 }
 
-export function diagIsActive(): boolean { return diagActive; }
+/** True while ordinary synthesis is blocked by the diagnostic (trace on, or not confirmed off). */
+export function diagIsActive(): boolean { return trace !== 'off'; }
+/** True when a switch-off could not be confirmed: retried automatically, otherwise reload the page. */
+export function diagNeedsReset(): boolean { return trace === 'unknown'; }
+
+/** Asks the worker to stop tracing and waits for its answer (the answer is the confirmation). */
+async function confirmOff(eng: EngineModule['engine']): Promise<EngineDiagEvent[]> {
+  try {
+    const ev = await withTimeout(eng.diag!(false), DIAG_ENGINE_TIMEOUT_MS, '진단 끄기');
+    trace = 'off';
+    return ev;
+  } catch (e) {
+    trace = 'unknown';
+    throw e;
+  }
+}
 
 export async function engineDiag(on: boolean): Promise<EngineDiagEvent[]> {
   if (!mod) throw new Error('TTS engine not loaded');
   const eng = mod.engine;
   if (!eng.diag) throw new Error('이 엔진 빌드에는 진단 기능이 없습니다');
-  if (on) {
-    if (diagActive) throw new Error('이미 계산 비교 진단이 진행 중입니다.');
-    if (synthActive > 0) throw new Error('다른 합성이 진행 중이라 진단을 시작할 수 없습니다. 합성이 끝난 뒤 다시 시도하세요.');
-    diagActive = true;
-    try {
-      return await withTimeout(eng.diag(true), DIAG_ENGINE_TIMEOUT_MS, '진단 켜기');
-    } catch (e) {
-      diagActive = false;
-      // the engine may still switch the trace on later: queue a switch-off behind it (best effort)
-      eng.diag(false).catch(() => {});
-      throw e;
-    }
+  if (!on) return confirmOff(eng);
+  if (trace === 'on') throw new Error('이미 계산 비교 진단이 진행 중입니다.');
+  if (synthActive > 0) throw new Error('다른 합성이 진행 중이라 진단을 시작할 수 없습니다. 합성이 끝난 뒤 다시 시도하세요.');
+  if (trace === 'unknown') {
+    try { await confirmOff(eng); } catch { throw new Error(DIAG_RESET_NEEDED); }
   }
-  try { return await withTimeout(eng.diag(false), DIAG_ENGINE_TIMEOUT_MS, '진단 끄기'); } finally { diagActive = false; }
+  trace = 'on';
+  try {
+    return await withTimeout(eng.diag(true), DIAG_ENGINE_TIMEOUT_MS, '진단 켜기');
+  } catch (e) {
+    // The worker may or may not be tracing now: confirm it is off before anything else may run.
+    await confirmOff(eng).catch(() => {});   // on failure trace stays 'unknown'
+    throw e;
+  }
+}
+
+/** Entry check of every synthesis: refuses while tracing; when the trace state is unknown, first tries to confirm
+ *  the switch-off and refuses if the worker still does not answer. */
+async function diagGate(diagCase: boolean | undefined): Promise<void> {
+  if (trace === 'on' && !diagCase) throw new Error(DIAG_BUSY);
+  if (trace === 'unknown') {
+    if (!mod?.engine.diag) throw new Error(DIAG_RESET_NEEDED);
+    try { await confirmOff(mod.engine); } catch { throw new Error(DIAG_RESET_NEEDED); }
+  }
 }
 
 /** Tests only: install a fake engine module and clear the diagnostic/synthesis state. */
-export function _setEngineModuleForTest(m: EngineModule | null): void { mod = m; diagActive = false; synthActive = 0; }
+export function _setEngineModuleForTest(m: EngineModule | null): void { mod = m; trace = 'off'; synthActive = 0; }
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   if (!mod) throw new Error('TTS engine not loaded');
@@ -214,9 +245,12 @@ const DIAG_BUSY = '계산 비교 진단 중에는 다른 합성을 할 수 없�
 
 export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions = { play: true }): Promise<TtsResult> {
   // While the diagnostic trace is on, nothing but its fixed examples may be synthesized (no real conversation in a trace).
-  if (diagActive && !opts.diagCase) throw new Error(DIAG_BUSY);
-  synthActive++;
-  try { return await synthesizeOnce(text, lang, voice, opts); } finally { synthActive--; }
+  if (trace === 'on' && !opts.diagCase) throw new Error(DIAG_BUSY);
+  synthActive++;   // counted before the gate's await, so the trace cannot be switched on meanwhile
+  try {
+    await diagGate(opts.diagCase);
+    return await synthesizeOnce(text, lang, voice, opts);
+  } finally { synthActive--; }
 }
 
 async function synthesizeOnce(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions): Promise<TtsResult> {
@@ -328,9 +362,12 @@ type VerifiedOptions = { laci?: boolean; maxAttempts?: number; seed?: number; si
 /** Counts as ordinary synthesis for its whole run (attempts and the checks between them), so the diagnostic cannot
  *  switch its trace on between two attempts. */
 export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions = {}): Promise<VerifiedResult> {
-  if (diagActive) throw new Error(DIAG_BUSY);
+  if (trace === 'on') throw new Error(DIAG_BUSY);
   synthActive++;
-  try { return await synthesizeVerifiedOnce(text, lang, voice, opts); } finally { synthActive--; }
+  try {
+    await diagGate(false);
+    return await synthesizeVerifiedOnce(text, lang, voice, opts);
+  } finally { synthActive--; }
 }
 
 async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions): Promise<VerifiedResult> {

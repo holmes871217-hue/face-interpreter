@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runDiagCase } from './diag';
 import {
-  _setEngineModuleForTest, DIAG_ENGINE_TIMEOUT_MS, diagIsActive, engineDiag, synthesize, synthesizeVerified, type EngineDiagEvent,
+  _setEngineModuleForTest, DIAG_ENGINE_TIMEOUT_MS, DIAG_RESET_NEEDED, diagIsActive, diagNeedsReset, engineDiag, synthesize, synthesizeVerified,
+  type EngineDiagEvent,
 } from './tts';
 
 type DiagImpl = (on: boolean) => Promise<EngineDiagEvent[]>;
@@ -62,13 +63,19 @@ describe('engineDiag lock', () => {
     await expect(plain()).resolves.toBeTruthy();
   });
 
-  it('a switch-off that fails still releases the lock', async () => {
-    install(async on => { if (!on) throw new Error('off failed'); return []; });
+  it('a switch-off that fails keeps ordinary synthesis blocked until the worker confirms off (DIAG-OFF-56)', async () => {
+    let offWorks = false;
+    const st = install(async on => { if (!on && !offWorks) throw new Error('off failed'); return []; });
     await engineDiag(true);
     expect(diagIsActive()).toBe(true);
     await expect(engineDiag(false)).rejects.toThrow('off failed');
+    expect(diagIsActive()).toBe(true);
+    expect(diagNeedsReset()).toBe(true);
+    await expect(plain()).rejects.toThrow(DIAG_RESET_NEEDED);
+    expect(st.fetches).toBe(0);
+    offWorks = true;
+    await expect(plain()).resolves.toBeTruthy();   // the gate retried the switch-off, the worker confirmed
     expect(diagIsActive()).toBe(false);
-    await expect(plain()).resolves.toBeTruthy();
   });
 
   it('while tracing, ordinary synthesis is refused and only the diagnostic request runs', async () => {
