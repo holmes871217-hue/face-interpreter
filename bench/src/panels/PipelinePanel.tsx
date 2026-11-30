@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
-import { MicCapture, resample, trimToSpeech } from '../lib/audio';
+import { MicCapture, resample, stopAllPlayback, trimToSpeech } from '../lib/audio';
 import { ASR_CANDIDATES, MT_CANDIDATES, runAsr, translate } from '../lib/engines';
 import { currentSeq, entriesSince } from '../lib/net';
 import { synthesizeVerified } from '../lib/tts';
@@ -53,6 +53,11 @@ export function PipelinePanel() {
     const seq = currentSeq();
     const t: Turn['t'] = { endDetect: null, prep: 0, asr: 0, mt: 0, ttfa: 0, firstPlay: null, toFirstAudio: null, toPlaybackEnd: null };
     const row: Turn = { id: nextId.current++, side: s, src, tgt, source: '', translation: '', voice: ref.kind, t, net: 0, status: '' };
+    // One signal for the whole turn: "통역 중단" during listening, recognition, translation, synthesis or playback
+    // cancels the rest of the turn, so this turn's voice can never start (or keep playing) afterwards.
+    const ac = new AbortController();
+    abort.current = ac;
+    const stopped = () => { if (ac.signal.aborted) throw new Error('중단됨'); };
     try {
       setPhase('listening');
       cap.current = new MicCapture({ vad: true, hangoverMs, maxMs: 20000, onLevel: r => setLevel(r) });
@@ -66,18 +71,19 @@ export function PipelinePanel() {
       t.prep = performance.now() - tEnd;
       const a = await runAsr(asr, src, pcm16);
       t.asr = a.ms; row.source = a.text;
+      stopped();
       if (!a.text) throw new Error('인식된 말이 없습니다');
       upsert(row);
       setPhase('mt');
       const m = await translate(mt, a.text, src, tgt, mtPivot, mtNoRepeat);
       t.mt = m.ms; row.translation = m.text;
       upsert(row);
+      stopped();
       setPhase('tts');
-      abort.current = new AbortController();
       const tTts = performance.now();
       // Microphone is closed at this point; nothing records while the translation is played (echo prevention).
       // Stable mode: whole take, checked for truncation/silence/runaway, retried before anything is played.
-      const p = synthesizeVerified(m.text, tgt, ref, { signal: abort.current.signal });
+      const p = synthesizeVerified(m.text, tgt, ref, { signal: ac.signal });
       setPhase('speaking');
       const tr = await p;
       t.ttfa = tr.ttfaMs;
@@ -93,10 +99,12 @@ export function PipelinePanel() {
     row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
     upsert(row);
     await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
-    setPhase('idle'); setSide(null); abort.current = null;
+    setPhase('idle'); setSide(null); if (abort.current === ac) abort.current = null;
   };
 
-  const stopAll = () => { cap.current?.stop('abort'); abort.current?.abort(); };
+  // "통역 중단": stop listening, cancel the running turn (generation, checks, playback via the signal) and silence any
+  // player that is still sounding, so nothing from this turn can be heard in the next one.
+  const stopAll = () => { cap.current?.stop('abort'); abort.current?.abort(); stopAllPlayback(); };
   const busy = phase !== 'idle';
   const phaseLabel: Record<Phase, string> = { idle: '대기', listening: '🎤 듣는 중', asr: '인식 중', mt: '번역 중', tts: '합성 중', speaking: '🔊 재생 중(마이크 꺼짐)' };
 

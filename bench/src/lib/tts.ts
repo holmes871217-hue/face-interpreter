@@ -1,7 +1,7 @@
 /** ZONOS3-Mini through its official in-browser engine (WebGPU, Web Worker). The engine serves its HTTP-shaped API
  *  in-process via `localFetch`: requests to /v2/* never touch the network. */
 import { CODES, type Lang } from '../data/languages';
-import { audioContext, concat, playPcm, StreamPlayer } from './audio';
+import { audioContext, concat, playbackAborted, playPcm, StreamPlayer } from './audio';
 import { ZONOS_BASE } from './models';
 
 interface EngineModule {
@@ -280,8 +280,26 @@ async function synthesizeOnce(text: string, lang: Lang, voice: VoiceRef, opts: S
   else if (voice.kind === 'auto') body.speaker_embedding_id = AUTO_VOICE[lang];
   else { body.speaker_embedding_base64 = npyBase64(voice.embedding); body.speaker_embedding_name = 'profile.npy'; }
 
+  if (opts.signal?.aborted) throw playbackAborted();
   const ctx = opts.play ? await audioContext() : null;
+  if (opts.signal?.aborted) throw playbackAborted();
   const player = ctx ? new StreamPlayer(ctx, SAMPLE_RATE, opts.prebufferSec ?? 0.4) : null;
+  // "Stop interpreting" (abort) cuts off what is already playing, not only the generation.
+  const onAbort = () => player?.stop();
+  opts.signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await streamTake(body, cap, laci, player, opts);
+  } catch (e) {
+    player?.stop();
+    throw e;
+  } finally {
+    opts.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Requests one take from the engine, streams it into `player` (if any) and measures it. */
+async function streamTake(body: Record<string, unknown>, cap: number, laci: boolean, player: StreamPlayer | null,
+    opts: SynthOptions): Promise<TtsResult> {
   const t0 = performance.now();
   let r = await api('/v2/generate', { method: 'POST', body: JSON.stringify(body), signal: opts.signal });
   if (r.status === 400 && laci) {
@@ -323,7 +341,11 @@ async function synthesizeOnce(text: string, lang: Lang, voice: VoiceRef, opts: S
   const totalMs = performance.now() - t0;
   const audioSec = samples / SAMPLE_RATE;
   let playbackEndMs: number | null = null;
-  if (player) { await player.ended(); playbackEndMs = performance.now() - t0; }
+  if (player) {
+    await player.ended();
+    if (player.stopped || opts.signal?.aborted) throw playbackAborted();
+    playbackEndMs = performance.now() - t0;
+  }
   return {
     ttfaMs: ttfa, firstPlayMs: player?.firstPlayAt ? player.firstPlayAt - t0 : null,
     totalMs, audioSec, rtf: audioSec > 0 ? totalMs / 1000 / audioSec : NaN, playbackEndMs,
@@ -407,7 +429,7 @@ async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef,
     }
     if (!prob) {
       const readyMs = performance.now() - t0;
-      if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE);
+      if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE, opts.signal);
       return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
         heard: heard?.text, heardCer: heard?.cer, checkMs };
     }
@@ -416,7 +438,7 @@ async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef,
   }
   const pick = best ?? { r: last! };
   const readyMs = performance.now() - t0;
-  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE);
+  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE, opts.signal);
   return { ...pick.r, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
     heard: pick.heard?.text, heardCer: pick.heard?.cer, checkMs };
 }

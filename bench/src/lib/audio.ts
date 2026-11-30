@@ -163,10 +163,22 @@ export function rmsOf(pcm: Float32Array): number {
   return Math.sqrt(s / Math.max(1, pcm.length));
 }
 
+/** Every player that may still have audio scheduled; stopAllPlayback() silences them (the "stop interpreting" button). */
+const activePlayers = new Set<StreamPlayer>();
+
+/** Error thrown when playback is cut off by a stop request. */
+export function playbackAborted(): Error {
+  const e = new Error('재생 중단됨');
+  e.name = 'AbortError';
+  return e;
+}
+
 /** Streamed float32 PCM player with a jitter buffer.
  *  Playback starts once `prebufferSec` of audio is queued (or the stream ends). If the queue runs dry mid-sentence
  *  (generation slower than playback for a moment) that is counted as an underrun and the player re-buffers
- *  instead of playing tiny fragments back to back, which is what sounds "choppy". */
+ *  instead of playing tiny fragments back to back, which is what sounds "choppy".
+ *  stop() cuts off everything scheduled, drops what is buffered and ignores later chunks, so a stopped take can never
+ *  sound again (e.g. a late chunk after "stop interpreting", or in the next session). */
 export class StreamPlayer {
   private next = 0;
   private sources: AudioBufferSourceNode[] = [];
@@ -174,14 +186,19 @@ export class StreamPlayer {
   private pendingSec = 0;
   private started = false;
   private lastEnd: Promise<void> = Promise.resolve();
+  private releaseLast: (() => void) | null = null;
+  stopped = false;
+  private ending = false;
   firstPlayAt: number | null = null;
   underruns = 0;
   gapSec = 0;
 
-  constructor(private ctx: AudioContext, private sampleRate: number, private prebufferSec = 0.4) {}
+  constructor(private ctx: AudioContext, private sampleRate: number, private prebufferSec = 0.4) {
+    activePlayers.add(this);
+  }
 
   push(chunk: Float32Array) {
-    if (!chunk.length) return;
+    if (this.stopped || !chunk.length) return;
     this.pending.push(new Float32Array(chunk));
     this.pendingSec += chunk.length / this.sampleRate;
     const queuedAhead = this.next - this.ctx.currentTime;
@@ -195,10 +212,10 @@ export class StreamPlayer {
   }
 
   /** Call when the stream is complete: plays whatever is still buffered. */
-  end() { this.flush(); }
+  end() { this.ending = true; this.flush(); }
 
   private flush() {
-    if (!this.pending.length) return;
+    if (this.stopped || !this.pending.length) return;
     const n = this.pending.reduce((a, c) => a + c.length, 0);
     const pcm = new Float32Array(n);
     let o = 0;
@@ -218,19 +235,56 @@ export class StreamPlayer {
     this.next = at + buf.duration;
     this.started = true;
     this.sources.push(src);
-    this.lastEnd = new Promise(r => { src.onended = () => r(); });
+    this.lastEnd = new Promise(r => {
+      this.releaseLast = r;
+      // leave the stop-all list only when the stream is complete and its last piece has played (an underrun mid-stream
+      // must not drop a player that will get more audio)
+      src.onended = () => { if (this.ending && this.sources[this.sources.length - 1] === src) this.release(); r(); };
+    });
   }
 
-  /** Resolves when everything pushed so far has played. */
+  /** Resolves when everything pushed so far has played (or was stopped). */
   ended(): Promise<void> { return this.lastEnd; }
 
-  stop() { for (const s of this.sources) { try { s.stop(); } catch { /* not started */ } } this.sources = []; this.pending = []; }
+  /** Cuts off all scheduled audio, drops the buffer and refuses later chunks. */
+  stop() {
+    this.stopped = true;
+    for (const s of this.sources) { try { s.stop(); } catch { /* not started */ } try { s.disconnect(); } catch { /* ok */ } }
+    this.sources = [];
+    this.pending = [];
+    this.pendingSec = 0;
+    this.release();
+    this.releaseLast?.();   // do not rely on 'ended' events for sources that were scheduled in the future
+  }
+
+  /** Forget this player (it has finished or was stopped). */
+  release() { activePlayers.delete(this); }
 }
 
-export async function playPcm(pcm: Float32Array, sampleRate: number): Promise<void> {
+/** Silences every player that may still sound (the "stop interpreting" button). Returns how many were stopped. */
+export function stopAllPlayback(): number {
+  const all = [...activePlayers];
+  for (const p of all) p.stop();
+  return all.length;
+}
+export function activePlaybackCount(): number { return activePlayers.size; }
+
+/** Plays one complete take. With `signal`: refuses to start when already aborted, and an abort during playback cuts
+ *  it off at once; both reject with an AbortError. */
+export async function playPcm(pcm: Float32Array, sampleRate: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw playbackAborted();
   const ctx = await audioContext();
+  if (signal?.aborted) throw playbackAborted();
   const p = new StreamPlayer(ctx, sampleRate, 0);
-  p.push(pcm);
-  p.end();
-  await p.ended();
+  const onAbort = () => p.stop();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    p.push(pcm);
+    p.end();
+    await p.ended();
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    p.release();
+  }
+  if (signal?.aborted || p.stopped) throw playbackAborted();
 }
