@@ -124,6 +124,11 @@ export function TtsPanel() {
       setInfo('');
     }
     for (const l of LANGS) await speakOnce(SENTENCES[4][l], l, voiceSel, laci);
+    // Voice vs language check folded into the one tap: the same zh/en sentences with the Korean voice (Seoyeon).
+    if (voiceSel === 'auto') {
+      logNote('추가: 중국어·영어를 한국어 목소리(Seoyeon)로');
+      for (const l of ['zh', 'en'] as Lang[]) await speakOnce(SENTENCES[4][l], l, 'default:' + AUTO_VOICE.ko, laci);
+    }
     logNote('원클릭 테스트 끝');
     setBusy(false);
   };
@@ -222,7 +227,7 @@ export function TtsPanel() {
       <section className="card hero">
         <h2>원클릭 테스트</h2>
         {retryBanner > 0 && <p className="error">그래픽 칩 오류로 페이지를 자동 재시작했습니다({retryBanner}번째). 엔진 준비가 끝나면 원클릭 테스트를 다시 눌러 주세요.</p>}
-        <p className="note">한 번 누르면 엔진을 준비하고(처음 한 번만 몇 분) 같은 문장을 한국어·일본어·영어·중국어로 차례로 들려줍니다. 끝나면 맨 위 <b>📋 결과 복사</b>를 눌러 Claude 대화창에 붙여넣기 하세요.</p>
+        <p className="note">한 번 누르면 엔진을 준비하고(처음 한 번만 몇 분) 같은 문장을 한국어·일본어·영어·중국어로 차례로 들려주고, 이어서 중국어·영어를 한국어 목소리로 한 번 더 들려줍니다(총 6개). 끝나면 맨 위 <b>📋 결과 복사</b>를 눌러 Claude 대화창에 붙여넣기 하세요.</p>
         <button className="big" disabled={busy || !!prog} onClick={oneTap}>{busy || prog ? '진행 중… 화면을 켜 두세요' : '▶ 원클릭 테스트'}</button>
         <button disabled={busy || !!prog} onClick={voiceCompare}>목소리 비교 (중국어·영어를 한국어 목소리로도)</button>
         {prog && <Progress loaded={prog.loaded} total={prog.total} label={prog.models.join('+')} />}
