@@ -17,7 +17,7 @@
 ## 검수 흐름 (클라우드에서 수정 → 휴대폰 확인)
 
 1. 코드를 고친다(`bench/`).
-2. `cd bench && npm ci && npm run build`로 타입검사·빌드가 통과하는지 확인한다.
+2. `cd bench && npm ci --ignore-scripts && npm run build`로 타입검사·빌드가 통과하는지 확인한다.
 3. `main`에 커밋·푸시하면 GitHub Actions(`.github/workflows/pages.yml`)가 자동 빌드·배포한다.
    배포 확인: `gh api repos/holmes871217-hue/face-interpreter/actions/runs --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"'`
 4. 배포 주소: **https://holmes871217-hue.github.io/face-interpreter/**
