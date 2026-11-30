@@ -9,6 +9,7 @@ import { AUTO_VOICE, ENGINE_MODES, VOICE_NAME, embedVoice, engineMode, setEngine
 import { fmtMs, record, setState, useStore } from '../store';
 import { clearGpuRetry, gpuRetryCount, logError, logNote, logTts, scheduleGpuRetry } from '../lib/report';
 import { audioContext } from '../lib/audio';
+import { checkTake, ensureChecker } from '../lib/intelligibility';
 import { Badge, ErrorBox, KV, Progress, Section } from '../ui';
 
 export function useVoiceProfiles() {
@@ -36,10 +37,11 @@ export function TtsPanel() {
   const [voiceSel, setVoiceSel] = useState('auto');
   const [laci, setLaci] = useState(true);
   const [stable, setStable] = useState(true);
+  const [verifyOn, setVerifyOn] = useState(true);
   const [prebuf, setPrebuf] = useState(0.4);
   const [lang, setLang] = useState<Lang>('ja');
   const [text, setText] = useState(SENTENCES[0].ja);
-  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean })[]>([]);
+  const [results, setResults] = useState<(TtsResult & { lang: Lang; voice: string; text: string; net: number; attempts?: number; rejected?: string[]; ok?: boolean; heard?: string; heardCer?: number })[]>([]);
   const [busy, setBusy] = useState(false);
 
   // enrolment
@@ -96,6 +98,12 @@ export function TtsPanel() {
     setBusy(true);
     logNote('원클릭 테스트 시작');
     if (!ttsLoaded && !(await load())) { setBusy(false); return; }
+    if (verifyOn) {
+      setInfo('내용 검사용 음성 인식 준비 중(처음 한 번 약 200 MB 다운로드)…');
+      try { for (const l of LANGS) await ensureChecker(l); logNote('내용 검사용 음성 인식 준비 완료'); }
+      catch (e) { logError('음성 인식 준비', e); }
+      setInfo('');
+    }
     for (const l of LANGS) await speakOnce(SENTENCES[4][l], l, voiceSel, laci);
     logNote('원클릭 테스트 끝');
     setBusy(false);
@@ -113,15 +121,15 @@ export function TtsPanel() {
     const seq = currentSeq();
     try {
       const r = stable
-        ? await synthesizeVerified(t, l, ref, { laci: useLaci, seed })
+        ? await synthesizeVerified(t, l, ref, { laci: useLaci, seed, verify: verifyOn ? pcm => checkTake(pcm, t, l) : undefined })
         : await synthesize(t, l, ref, { play: true, laci: useLaci, prebufferSec: prebuf, seed });
       await new Promise(res => setTimeout(res, 300));
       const net = entriesSince(seq).filter(e => !e.sameOrigin).length;
       const label = `${tag}${voiceLabel(sel, l)}${seed != null ? ` #${seed}` : ''}`;
       setResults(x => [{ ...r, lang: l, voice: label, text: t, net }, ...x]);
-      const v = r as typeof r & { attempts?: number; rejected?: string[]; ok?: boolean; readyMs?: number };
+      const v = r as typeof r & { attempts?: number; rejected?: string[]; ok?: boolean; readyMs?: number; heard?: string; heardCer?: number };
       logTts({ at: new Date().toISOString(), lang: l, voice: label, chars: t.length, audioSec: r.audioSec, rmsDb: r.rmsDb, ok: v.ok,
-        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci });
+        attempts: v.attempts, rejected: v.rejected, readyMs: v.readyMs, ttfaMs: r.ttfaMs, rtf: r.rtf, laci: r.laci, heard: v.heard, heardCer: v.heardCer });
       await record('tts', { ...r, lang: l, voice: label, chars: t.length, prebufferSec: prebuf, seed: seed ?? 1234, crossOriginDuring: net });
     } catch (e) {
       setErr(String(e) + (ttsFatal() ? `\n엔진: ${ttsFatal()}` : ''));
@@ -243,6 +251,7 @@ export function TtsPanel() {
         </div>
         <div className="row">
           <label className="radio"><input type="checkbox" checked={stable} onChange={e => setStable(e.target.checked)} /><b>안정 모드</b>(다 만든 뒤 검사, 잘림·무음이면 다시 만들어 재생)</label>
+          <label className="radio"><input type="checkbox" checked={verifyOn} disabled={!stable} onChange={e => setVerifyOn(e.target.checked)} /><b>내용 검사</b>(기기 안 음성인식으로 알아들을 수 있는지 확인)</label>
           <label className="radio"><input type="checkbox" checked={laci} onChange={e => setLaci(e.target.checked)} />LACI(말 늘어짐·잘림 방지)</label>
           재생 버퍼 <select value={prebuf} onChange={e => setPrebuf(Number(e.target.value))}>{[0, 0.2, 0.4, 0.8, 1.5].map(v => <option key={v} value={v}>{v} 초</option>)}</select>
         </div>
@@ -255,7 +264,8 @@ export function TtsPanel() {
               <td className={r.rmsDb < -45 ? 'bad' : 'ok'}>{r.rmsDb.toFixed(0)} dB{r.rmsDb < -45 ? <div>거의 무음</div> : null}{r.nonFinite ? <div className="bad">깨진 값 {r.nonFinite}</div> : null}</td>
               <td className={r.underruns ? 'bad' : 'ok'}>{r.underruns}회{r.gapSec > 0.05 ? ` (${r.gapSec.toFixed(1)} s)` : ''}</td>
               <td>{r.laci ? 'O' : 'X'}{r.capped ? <div className="bad">길이 제한 도달</div> : null}</td>
-              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? '통과' : '실패'} ({r.attempts}번째){r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}</td>
+              <td>{r.attempts == null ? '—' : <span className={r.ok ? 'ok' : 'bad'}>{r.ok ? '통과' : '실패'} ({r.attempts}번째){r.rejected?.length ? <div className="note">버림: {r.rejected.join(', ')}</div> : null}</span>}
+                {(r as { heardCer?: number }).heardCer != null && <div className="note">알아들음 {Math.round((1 - (r as { heardCer: number }).heardCer) * 100)}%: {(r as { heard?: string }).heard}</div>}</td>
               <td className={r.net ? 'bad' : 'ok'}>{r.net}</td></tr>
           ))}</tbody>
         </table>

@@ -247,7 +247,14 @@ export interface VerifiedResult extends TtsResult {
   rejected: string[];       // why earlier takes were thrown away
   ok: boolean;              // false when every attempt failed (the last take is played anyway)
   readyMs: number;          // request → verified take ready to play (all attempts)
+  heard?: string;           // what on-device speech recognition understood in the played take
+  heardCer?: number;        // its character error rate against the text (0 = every character right)
+  checkMs?: number;         // time spent on recognition checks
 }
+
+export type Verifier = (pcm: Float32Array) => Promise<{ text: string; cer: number; ms: number }>;
+/** A take whose recognition misses more than this share of characters is treated as unintelligible. */
+export const MAX_CER = 0.4;
 
 /**
  * "Stable mode": generate the whole take without playing it, check length/loudness, retry with a new seed when
@@ -255,7 +262,7 @@ export interface VerifiedResult extends TtsResult {
  * listener never hears a broken take. Workaround for unstable generation on some phone GPUs.
  */
 export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef,
-  opts: { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean } = {}): Promise<VerifiedResult> {
+  opts: { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier } = {}): Promise<VerifiedResult> {
   // Unlock audio now, while we are still inside the tap that started this: Android Chrome only lets audio start
   // from a user gesture, and the take is played seconds later, after generation and checks.
   if (opts.play !== false) await audioContext();
@@ -263,18 +270,32 @@ export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceR
   const rejected: string[] = [];
   const max = opts.maxAttempts ?? 4;
   let last: TtsResult | null = null;
+  // Best take so far when every attempt fails: the one recognition understood best.
+  let best: { r: TtsResult; heard?: { text: string; cer: number } } | null = null;
+  let checkMs = 0;
   for (let i = 0; i < max; i++) {
     const r = await synthesize(text, lang, voice, { play: false, keepPcm: true, laci: opts.laci, seed: (opts.seed ?? 1234) + i * 7919, signal: opts.signal });
     last = r;
-    const prob = takeProblem(r, text, lang);
+    let prob = takeProblem(r, text, lang);
+    let heard: { text: string; cer: number } | undefined;
+    if (!prob && opts.verify && r.pcm) {
+      const h = await opts.verify(r.pcm);
+      checkMs += h.ms;
+      heard = { text: h.text, cer: h.cer };
+      if (h.cer > MAX_CER) prob = `알아듣기 어려움(${Math.round((1 - h.cer) * 100)}%: "${h.text.slice(0, 30)}")`;
+    }
     if (!prob) {
       const readyMs = performance.now() - t0;
       if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE);
-      return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined };
+      return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
+        heard: heard?.text, heardCer: heard?.cer, checkMs };
     }
     rejected.push(prob);
+    if (heard && (!best?.heard || heard.cer < best.heard.cer)) best = { r, heard };
   }
+  const pick = best ?? { r: last! };
   const readyMs = performance.now() - t0;
-  if (opts.play !== false && last?.pcm) await playPcm(last.pcm, SAMPLE_RATE);
-  return { ...last!, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined };
+  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE);
+  return { ...pick.r, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
+    heard: pick.heard?.text, heardCer: pick.heard?.cer, checkMs };
 }
