@@ -68,13 +68,45 @@ export type EngineDiagEvent =
   | { k: 'f'; row: number; ids: number[]; top: number[]; sum: number[]; probe: number };
 
 /** Turns the engine's diagnostic trace on (clearing it) or off (returning it). Only src/lib/diag.ts calls this. */
+/** Mutual exclusion between the diagnostic trace and ordinary synthesis:
+ *  - while the trace is on (diagActive), synthesize() refuses everything but the diagnostic's own requests;
+ *  - while ordinary synthesis runs (synthActive > 0), the trace cannot be switched on;
+ *  - a failed or stuck switch-on never leaves diagActive set (ordinary synthesis must recover). */
 let diagActive = false;
+let synthActive = 0;
+/** How long the engine may take to acknowledge diag on/off (it answers after requests already queued in the worker). */
+export const DIAG_ENGINE_TIMEOUT_MS = 60_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`${what}: 엔진 응답 없음(${ms / 1000}초)`)), ms); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(t));
+}
+
+export function diagIsActive(): boolean { return diagActive; }
+
 export async function engineDiag(on: boolean): Promise<EngineDiagEvent[]> {
   if (!mod) throw new Error('TTS engine not loaded');
-  if (!mod.engine.diag) throw new Error('이 엔진 빌드에는 진단 기능이 없습니다');
-  if (on) diagActive = true;
-  try { return await mod.engine.diag(on); } finally { if (!on) diagActive = false; }
+  const eng = mod.engine;
+  if (!eng.diag) throw new Error('이 엔진 빌드에는 진단 기능이 없습니다');
+  if (on) {
+    if (diagActive) throw new Error('이미 계산 비교 진단이 진행 중입니다.');
+    if (synthActive > 0) throw new Error('다른 합성이 진행 중이라 진단을 시작할 수 없습니다. 합성이 끝난 뒤 다시 시도하세요.');
+    diagActive = true;
+    try {
+      return await withTimeout(eng.diag(true), DIAG_ENGINE_TIMEOUT_MS, '진단 켜기');
+    } catch (e) {
+      diagActive = false;
+      // the engine may still switch the trace on later: queue a switch-off behind it (best effort)
+      eng.diag(false).catch(() => {});
+      throw e;
+    }
+  }
+  try { return await withTimeout(eng.diag(false), DIAG_ENGINE_TIMEOUT_MS, '진단 끄기'); } finally { diagActive = false; }
 }
+
+/** Tests only: install a fake engine module and clear the diagnostic/synthesis state. */
+export function _setEngineModuleForTest(m: EngineModule | null): void { mod = m; diagActive = false; synthActive = 0; }
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   if (!mod) throw new Error('TTS engine not loaded');
@@ -178,9 +210,16 @@ export interface SynthOptions {
   diagCase?: true;
 }
 
+const DIAG_BUSY = '계산 비교 진단 중에는 다른 합성을 할 수 없습니다. 진단이 끝난 뒤 다시 시도하세요.';
+
 export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions = { play: true }): Promise<TtsResult> {
   // While the diagnostic trace is on, nothing but its fixed examples may be synthesized (no real conversation in a trace).
-  if (diagActive && !opts.diagCase) throw new Error('계산 비교 진단 중에는 다른 합성을 할 수 없습니다. 진단이 끝난 뒤 다시 시도하세요.');
+  if (diagActive && !opts.diagCase) throw new Error(DIAG_BUSY);
+  synthActive++;
+  try { return await synthesizeOnce(text, lang, voice, opts); } finally { synthActive--; }
+}
+
+async function synthesizeOnce(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions): Promise<TtsResult> {
   const cap = frameCap(text, lang);
   const body: Record<string, unknown> = {
     text, language: CODES.zonos[lang], stream: true, format: 'pcm', seed: opts.seed ?? 1234,
@@ -284,8 +323,17 @@ export const MAX_CER = 0.4;
  * it is truncated, runaway or silent, then play the first good take. Costs latency (no streaming) but the
  * listener never hears a broken take. Workaround for unstable generation on some phone GPUs.
  */
-export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef,
-  opts: { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier } = {}): Promise<VerifiedResult> {
+type VerifiedOptions = { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier };
+
+/** Counts as ordinary synthesis for its whole run (attempts and the checks between them), so the diagnostic cannot
+ *  switch its trace on between two attempts. */
+export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions = {}): Promise<VerifiedResult> {
+  if (diagActive) throw new Error(DIAG_BUSY);
+  synthActive++;
+  try { return await synthesizeVerifiedOnce(text, lang, voice, opts); } finally { synthActive--; }
+}
+
+async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions): Promise<VerifiedResult> {
   // Unlock audio now, while we are still inside the tap that started this: Android Chrome only lets audio start
   // from a user gesture, and the take is played seconds later, after generation and checks.
   if (opts.play !== false) await audioContext();

@@ -67,3 +67,25 @@
 - 기준값은 SwiftShader(CPU 흉내) 결과입니다. 휴대폰 GPU와 점수가 소수점 아래에서 조금 다른 것은 정상일 수 있어,
   "점수 차이"는 참고 수치로 보고 "뽑은 값이 처음 달라진 단계"를 주 결과로 봅니다.
 - 진단을 켜면 단계마다 점수 버퍼(약 160 KB)를 읽어 와서 느려집니다. 휴대폰에서 얼마나 느려지는지는 모릅니다.
+
+## 6. PR #5 GPT 검수 대응 (2026-11-30)
+검수 의견: ① 프레임 ids가 [1]과 [1,2]이면 `compareTraces`가 same:true → 길이 차이를 양방향으로 잡고 회귀 테스트 추가
+② `engineDiag(true)`가 실패(reject)하면 `diagActive`가 true로 남음 → 실패 뒤 일반 합성 복구, 진행 중 일반 합성과의 상호 배제 테스트.
+
+### 수정
+| 파일 | 내용 |
+| --- | --- |
+| `bench/src/lib/diag.ts` | 뽑은 값 비교를 두 목록 중 **긴 쪽 끝까지** 확인(없는 값도 다름). 프레임 요약의 값 개수(top·sum)가 다르면 새 종류 `shape`("기록 모양 다름")로 보고. 비교 결과가 A·B를 바꿔도 같음. `runDiagCase`는 성공 여부를 플래그로 추적해 실패 때 반드시 진단을 끔 |
+| `bench/src/lib/tts.ts` | `engineDiag(true)` 실패·60초 무응답이면 잠금을 즉시 해제하고 엔진에 끄기를 한 번 더 보냄. `engineDiag(false)`가 실패해도 잠금 해제. **일반 합성(재시도형은 시도 사이 검사 시간까지)이 진행 중이면 진단 시작 거부**, 진단 중복 시작 거부. 테스트용 `_setEngineModuleForTest`, 상태 확인 `diagIsActive` |
+| `bench/src/lib/diag.test.ts`, `bench/src/lib/tts-diag-lock.test.ts` | 회귀 테스트 17개(가짜 엔진, 합성 숫자·합성 사인파만) |
+| `bench/package.json`, `package-lock.json` | `vitest` 3.2.4(개발용, 버전 고정), `npm test` |
+| `.github/workflows/pages.yml` | 빌드 전에 `npm test` (실패하면 배포 중단). main 반영 전까지는 실행되지 않음 |
+| `CLAUDE.md` | 검수 흐름에 `npm test` 추가 |
+
+### 테스트 결과
+- `npm test`: **17/17 통과** (비교 8개, 잠금 9개). 깨끗한 설치(`npm ci --ignore-scripts`) 뒤에도 같음. `npm run build`(타입검사) 통과.
+- 되돌리기 검증: 고치기 전 `diag.ts`(0526c30)로 비교 테스트를 돌리면 **3개 실패**(길이 다른 ids, 값 개수 다름, 대칭성).
+  잠금을 예전 방식으로 되돌리면 잠금 테스트 **6개 실패**(켜기 실패 뒤 잠금 남음, 무응답, 중복 시작, 진행 중 합성 배제 3개).
+  → 새 테스트가 지적된 버그를 실제로 잡음.
+- 실제 엔진(개발 서버, `diag_fix_real.cjs` → `diag_fix_real.out.json`): 진단 중 일반 합성 거부 / 끈 뒤 잠금 해제 /
+  일반 합성이 흐르는 중 진단 시작 거부(엔진 기록 0건) / 수정 뒤에도 ko-seoyeon 진단이 서버 기준값과 75단계 모두 일치.

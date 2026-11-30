@@ -24,15 +24,16 @@ export interface DiagTrace { caseId: string; events: EngineDiagEvent[]; audioSec
 export async function runDiagCase(caseId: string, test?: { keepPcm?: boolean; seed?: number }): Promise<DiagTrace> {
   const c = DIAG_CASES.find(x => x.id === caseId);
   if (!c) throw new Error(`unknown diagnostic case ${caseId}`);
-  await engineDiag(true);
-  let events: EngineDiagEvent[] = [];
+  await engineDiag(true);   // refuses while other synthesis runs; never leaves the lock set when it fails
+  let off = false;
   try {
     const r = await synthesize(SENTENCES[4][c.lang], c.lang, { kind: 'default', id: c.voice },
       { play: false, seed: test?.seed ?? c.seed, laci: DIAG_LACI, keepPcm: test?.keepPcm, diagCase: true });
-    events = await engineDiag(false);
+    const events = await engineDiag(false);
+    off = true;
     return { caseId, events, audioSec: r.audioSec, laci: r.laci, pcm: r.pcm };
   } finally {
-    if (!events.length) await engineDiag(false).catch(() => {});
+    if (!off) await engineDiag(false).catch(() => {});
   }
 }
 
@@ -69,7 +70,7 @@ export interface DiagCompare {
   stage: number | null;
   total: number;
   /** What differed first: input rows of a prefill, the sampled ids, the LACI position, or the trace length. */
-  kind: 'prefill' | 'ids' | 'probe' | 'length' | null;
+  kind: 'prefill' | 'ids' | 'probe' | 'shape' | 'length' | null;
   frame: number | null;   // stream row of the differing frame
   codebook: number | null;
   /** top1 - top2 logit margin at that codebook in A and in B (how close the decision was). */
@@ -80,7 +81,16 @@ export interface DiagCompare {
   maxDrift: number;
 }
 
-/** Compares two traces event by event (A = reference or first run, B = this run). */
+/** First index where two number lists differ, looking past the end of the shorter one (a missing value differs);
+ *  -1 when they are equal in length and content. */
+function firstDiff(x: readonly number[], y: readonly number[]): number {
+  const n = Math.max(x.length, y.length);
+  for (let j = 0; j < n; j++) if (j >= x.length || j >= y.length || x[j] !== y[j]) return j;
+  return -1;
+}
+
+/** Compares two traces event by event (A = reference or first run, B = this run). Every comparison is symmetric:
+ *  swapping A and B finds the same stage and kind. */
 export function compareTraces(a: EngineDiagEvent[], b: EngineDiagEvent[]): DiagCompare {
   const out: DiagCompare = { same: true, stage: null, total: Math.max(a.length, b.length), kind: null, frame: null,
     codebook: null, marginA: null, marginB: null, driftStage: null, maxDrift: 0 };
@@ -94,15 +104,18 @@ export function compareTraces(a: EngineDiagEvent[], b: EngineDiagEvent[]): DiagC
       continue;
     }
     if (x.k !== 'f' || y.k !== 'f') continue;
+    // a frame summary with a different number of values (codebooks) is a different trace, whichever side is longer
+    if (x.top.length !== y.top.length || x.sum.length !== y.sum.length) { out.frame = x.row; return stop(i, 'shape'); }
     let drift = 0;
     for (let j = 1; j < x.top.length; j += 2) {
       // the same candidate in both traces: how far its score moved (a swapped ranking shows up in ids or later drift)
       if (x.top[j - 1] === y.top[j - 1] && Number.isFinite(x.top[j]) && Number.isFinite(y.top[j])) drift = Math.max(drift, Math.abs(x.top[j] - y.top[j]));
     }
     if (drift > LOGIT_TOL && out.driftStage === null) out.driftStage = i + 1;
-    const cb = x.ids.findIndex((v, j) => v !== y.ids[j]);
+    const cb = firstDiff(x.ids, y.ids);
     if (x.row !== y.row || cb >= 0) {
       out.frame = x.row;
+      if (cb >= 0) out.codebook = cb;
       if (cb >= 0 && cb * 4 + 3 < x.top.length) {
         out.codebook = cb;
         out.marginA = x.top[cb * 4 + 1] - x.top[cb * 4 + 3];
@@ -119,7 +132,8 @@ export function compareTraces(a: EngineDiagEvent[], b: EngineDiagEvent[]): DiagC
 }
 
 const KIND: Record<NonNullable<DiagCompare['kind']>, string> = {
-  prefill: '입력 행(프롬프트·조건) 다름', ids: '뽑은 소리 단위 다름', probe: '읽는 위치(LACI) 다름', length: '길이 다름',
+  prefill: '입력 행(프롬프트·조건) 다름', ids: '뽑은 소리 단위 다름', probe: '읽는 위치(LACI) 다름',
+  shape: '기록 모양(값 개수) 다름', length: '길이 다름',
 };
 /** One short line for the screen and the copied report: stage number and numbers only, no content. */
 export function describe(c: DiagCompare): string {
