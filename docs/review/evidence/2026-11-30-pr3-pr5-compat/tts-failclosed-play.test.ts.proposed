@@ -1,0 +1,84 @@
+// Combined path with playback requested (play:true): PR #3 fail-closed playback × PR #5 diagnostic lock.
+// The speaker is a fake (vi.mock of ./audio): it records what it was asked to play. Fake engine, synthetic PCM only.
+// Only the combined path is checked here; selectTake's own rules are covered by PR #3's tests/verify.test.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const played: Float32Array[] = [];
+let unlocks = 0;
+vi.mock('./audio', async importOriginal => ({
+  ...(await importOriginal<typeof import('./audio')>()),
+  audioContext: async () => { unlocks++; return {} as AudioContext; },
+  playPcm: async (pcm: Float32Array) => { played.push(pcm); },
+}));
+
+const { _setEngineModuleForTest, engineDiag, synthesizeVerified } = await import('./tts');
+type Verifier = import('./tts').Verifier;
+
+const TEXT = 'Good morning.';
+const tone = (n = 44100) => { const f = new Float32Array(n); for (let i = 0; i < f.length; i++) f[i] = 0.1 * Math.sin(i / 7); return f; };
+const silence = () => new Float32Array(44100);   // rejected as 무음
+
+function install(takes: (() => Float32Array)[]) {
+  const st = { generates: 0, tracing: false, violations: 0 };
+  _setEngineModuleForTest({
+    engine: {
+      init: async () => {}, onFatal: () => {}, onEncoderProgress: () => {},
+      diag: async (on: boolean) => { st.tracing = on; return []; },
+    },
+    localFetch: async () => {
+      if (st.tracing) st.violations++;
+      const pcm = takes[Math.min(st.generates++, takes.length - 1)]();
+      return new Response(new Uint8Array(pcm.buffer as ArrayBuffer), { status: 200 });
+    },
+  });
+  return st;
+}
+const speak = (max = 3, verify?: Verifier) => synthesizeVerified(TEXT, 'en', { kind: 'auto' }, { play: true, maxAttempts: max, verify });
+
+beforeEach(() => { played.length = 0; unlocks = 0; });
+afterEach(() => _setEngineModuleForTest(null));
+
+describe('play:true — fail-closed playback × diagnostic lock', () => {
+  it('every take fails: the speaker is never called, played:false', async () => {
+    const st = install([silence, silence, silence]);
+    const r = await speak(3);
+    expect(r.ok).toBe(false);
+    expect(r.played).toBe(false);
+    expect(played.length).toBe(0);
+    expect(st.generates).toBe(3);
+  });
+
+  it('every take fails the content check while the diagnostic is kept out between attempts: still nothing played', async () => {
+    const st = install([() => tone(), () => tone(), () => tone()]);
+    let refused = 0;
+    const verify: Verifier = async () => { await engineDiag(true).catch(() => { refused++; }); return { text: 'xx', cer: 1, ms: 1 }; };
+    const r = await speak(3, verify);
+    expect(r.played).toBe(false);
+    expect(played.length).toBe(0);
+    expect(refused).toBe(3);
+    expect(st.violations).toBe(0);
+  });
+
+  it('a passing take is played exactly once, and it is the passing take', async () => {
+    install([silence, () => tone(44100)]);
+    const r = await speak(3);
+    expect(r.ok).toBe(true);
+    expect(r.played).toBe(true);
+    expect(r.attempts).toBe(2);
+    expect(played.length).toBe(1);
+    expect(played[0].length).toBe(44100);
+    expect(played[0].some(x => x !== 0)).toBe(true);   // not the silent rejected take
+  });
+
+  it('while tracing, a playback request is refused before anything is generated or played', async () => {
+    const st = install([() => tone()]);
+    await engineDiag(true);
+    await expect(speak()).rejects.toThrow('계산 비교 진단 중');
+    expect(played.length).toBe(0);
+    expect(st.generates).toBe(0);
+    await engineDiag(false);
+    const r = await speak();
+    expect(r.played).toBe(true);
+    expect(played.length).toBe(1);
+  });
+});
