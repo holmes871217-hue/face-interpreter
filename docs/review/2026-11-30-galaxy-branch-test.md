@@ -42,6 +42,10 @@
 | 엔진·워커·ORT WASM | `./zonos3-engine/engine.js`, `worker.js`, `./ort/ort-wasm-simd-threaded.asyncify.wasm` 모두 같은 출처 200 |
 | 외부 주소 | 시험용 외부 주소 요청을 CSP가 차단(`connect-src`는 self + huggingface.co만) |
 | 진단 버튼 | 합성·음성 탭에 "🔬 계산 비교 진단" 있음 |
+| 필수 조건 판정 (GPT 검수 982ad1c) | 스크립트가 11개 조건을 PASS/FAIL로 출력하고 하나라도 실패하면 **종료 코드 1**, 스크립트 오류는 2 |
+| 정상 실행 | **11/11 PASS, 종료 코드 0** (`preview_check_pass.log`) |
+| 일부러 실패시킨 실행 (`--refs ./diag/missing-on-purpose.json`) | **2/11 FAIL, 종료 코드 1** (`preview_check_fail.log`): "기준값이 JSON 아님", "예제 3개 없음" |
+| 발견한 점 | 미리보기 서버는 없는 경로에도 `index.html`을 **HTTP 200**(text/html)으로 돌려줌 → 상태 코드만 보는 판정은 놓침. 그래서 기준값·엔진·워커·WASM은 상태 200 **과 내용 종류**(json / javascript / wasm)를 함께 확인. 터널도 같은 서버를 거치므로 같은 동작일 것 [추측] |
 | 터널 적용 시 | 터널은 같은 앱을 사이트 루트(`/`)로 전달하므로 위 경로·서비스워커 범위 그대로일 것 [추측: 터널을 실행하지 않아 미확인] |
 
 ### 권장안: 임시 터널 (이메일 보호 필수)
