@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>마주보기형 기본 시안</title>
+<!-- 마주보기형 기본 시안(갤럭시 세로). 정적 페이지, 외부 폰트·스크립트·이미지 없음. 모든 글은 예시(합성) 데이터.
+     ?state=<id>&full=1 이면 프레임 없이 화면 전체로 한 상태만 보여 줌(휴대폰에서 실제 크기 확인용). -->
+<style>
+:root {
+  --bg: #eef0f3; --ink: #15181d; --muted: #5d6470; --line: #d5d9df; --card: #fff;
+  --a: #1f5fbf; --a-soft: #e6eefb; --b: #b8560f; --b-soft: #fcefe4;
+  --ok: #1d7a46; --warn: #9a6a00; --bad: #b42318; --real: #1d7a46; --demo: #7a7f88;
+  --W: 384px; --H: 824px;   /* Galaxy S22 Ultra Chrome CSS viewport (published value, not measured on the device) */
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
+header.page { max-width: 1240px; margin: 0 auto; padding: 16px; }
+header.page h1 { font-size: 20px; margin: 0 0 6px; }
+header.page p { margin: 4px 0; color: var(--muted); font-size: 13px; }
+.grid { display: flex; flex-wrap: wrap; gap: 22px; justify-content: center; padding: 8px 16px 28px; }
+.cell { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.cap { font-weight: 700; font-size: 13.5px; text-align: center; max-width: var(--W); }
+.cap small { display: block; font-weight: 400; color: var(--muted); }
+.tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; line-height: 16px; white-space: nowrap; vertical-align: middle; }
+.tag.real { color: var(--real); border: 1px solid var(--real); background: #fff; }
+.tag.demo { color: var(--demo); border: 1px dashed var(--demo); background: #fff; }
+
+/* phone */
+.phone { width: var(--W); height: var(--H); background: var(--card); border-radius: 30px; overflow: hidden; position: relative;
+  box-shadow: 0 0 0 9px #1f2329, 0 10px 26px rgba(0,0,0,.2); display: flex; flex-direction: column; }
+body.full .phone { width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; }
+body.full header.page, body.full .cap { display: none; }
+body.full .grid { padding: 0; }
+.ribbon { flex: none; text-align: center; font-size: 10.5px; font-weight: 700; color: #5a4300; padding: 2px 0;
+  background: repeating-linear-gradient(-45deg, #fff4c4, #fff4c4 8px, #ffeaa0 8px, #ffeaa0 16px); }
+
+/* one person's half; the top half is the partner's, turned 180° */
+.half { flex: 1; display: flex; flex-direction: column; padding: 12px 14px 14px; gap: 8px; min-height: 0; }
+.half.top { transform: rotate(180deg); }
+.half.a { background: linear-gradient(#fff, var(--a-soft)); }
+.half.b { background: linear-gradient(#fff, var(--b-soft)); }
+.who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+.half.a .who { color: var(--a); } .half.b .who { color: var(--b); }
+.who .status { margin-left: auto; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.who .status.live { color: var(--ok); }
+.main { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 0; }
+.big { font-size: 27px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; }
+.big.dim { color: #9aa1ab; font-weight: 700; font-size: 22px; }
+.orig { font-size: 13px; color: var(--muted); }
+.play { font-size: 12px; color: var(--ok); font-weight: 700; display: inline-flex; gap: 5px; align-items: center; }
+.talk { flex: none; height: 92px; border: 0; border-radius: 22px; color: #fff; font-size: 21px; font-weight: 800;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.talk small { font-size: 12px; font-weight: 600; opacity: .9; }
+.half.a .talk { background: var(--a); } .half.b .talk { background: var(--b); }
+.talk.off { opacity: .35; }
+.talk.live { box-shadow: 0 0 0 4px #fff, 0 0 0 8px var(--ok); background: var(--ok) !important; }
+
+/* shared strip between the halves (the owner's side reads it) */
+.strip { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #f4f5f7;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 11.5px; }
+.pill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; background: #fff; white-space: nowrap; }
+.pill.local { color: var(--ok); border-color: #a9d6bb; background: #ecf7f0; }
+.pill.off { color: #fff; background: #3b4250; border-color: #3b4250; }
+.dir { margin: 0 auto; font-weight: 800; font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.ico { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: #fff; display: grid; place-items: center; font-size: 15px; }
+.wave { display: inline-flex; gap: 2px; align-items: center; height: 14px; }
+.wave i { width: 3px; background: currentColor; border-radius: 2px; }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #c8ccd2; border-top-color: var(--ink); display: inline-block; }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>마주보기형 기본 시안 · 갤럭시 세로 미리보기 (초안)</h1>
+  <p>스마트폰 한 대를 두 사람 사이에 둡니다. <b>위쪽 절반은 180° 돌아가 있어</b> 맞은편 상대(B, 일본어)가 자기 쪽에서 큰 번역문과 자기 말하기 버튼을 읽습니다. 아래쪽 절반은 소유자(A, 한국어) 쪽입니다.</p>
+  <p>화면 크기 384 × 824 CSS px = 갤럭시 S22 울트라 크롬 공개 수치(blisk.io, deviceatlas.com). <b>기기에서 직접 잰 값 아님.</b> 모든 글은 예시이며 실제 음성·대화가 아닙니다.</p>
+  <p><span class="tag real">실제</span> 지금 벤치 앱에 기능이 있음(갤럭시 품질 확인과는 별개) · <span class="tag demo">시연</span> 화면만 있음</p>
+</header>
+<main class="grid" id="app"></main>
+<script>
+const R = t => `<span class="tag real">실제${t ? ' · ' + t : ''}</span>`;
+const D = t => `<span class="tag demo">시연${t ? ' · ' + t : ''}</span>`;
+const wave = () => `<span class="wave">${[6, 11, 14, 8, 12, 5].map(h => `<i style="height:${h}px"></i>`).join('')}</span>`;
+const spin = '<span class="spin"></span>';
+const EX = {
+  a1: ['몇 시까지 하나요?', '何時まで開いていますか？'],
+  b1: ['夜9時までです。', '밤 9시까지예요.'],
+};
+/* Each state: what each side shows. side = { status, live?, big, dim?, orig?, play?, btn: 'on'|'off'|'live' } */
+const STATES = [
+  { id: 'idle', title: '① 대기', note: '두 버튼 모두 누를 수 있음. 각자 쪽에 마지막 번역이 크게 남아 있음.',
+    a: { status: '대기', big: EX.b1[1], orig: '상대: ' + EX.b1[0], btn: 'on' },
+    b: { status: '待機中', big: EX.a1[1], orig: '相手: ' + EX.a1[0], btn: 'on' }, dir: '' },
+  { id: 'a-listen', title: '② A가 말하는 중', note: 'A 버튼이 초록(듣는 중). B 버튼은 잠김. B 쪽에는 상대가 말하는 중이라고 표시.',
+    a: { status: `${wave()} 듣는 중`, live: true, big: '몇 시까지…', dim: true, orig: '말이 끝나면 자동으로 멈춰요', btn: 'live' },
+    b: { status: '相手が話しています', big: '相手が話しています…', dim: true, btn: 'off' }, dir: 'A → B' },
+  { id: 'a-translate', title: '③ A의 말을 번역 중', note: '인식한 원문을 A 쪽에 먼저 보여 주고, B 쪽은 번역 중 표시.',
+    a: { status: `${spin} 번역 중`, big: EX.a1[0], orig: '이렇게 들었어요 (틀리면 다시 말하기)', btn: 'off' },
+    b: { status: `${spin} 翻訳中`, big: '翻訳中…', dim: true, btn: 'off' }, dir: 'A → B' },
+  { id: 'a-play', title: '④ B에게 번역 재생 중', note: 'B 쪽에 큰 일본어 번역문 + 재생 표시. 소유자 목소리로 재생.',
+    a: { status: '상대에게 재생 중', big: EX.a1[0], orig: '→ ' + EX.a1[1], btn: 'off' },
+    b: { status: `${wave()} 再生中`, live: true, big: EX.a1[1], orig: '相手: ' + EX.a1[0], play: '🔊 オーナーの声で再生中', btn: 'off' }, dir: 'A → B' },
+  { id: 'b-listen', title: '⑤ B가 말하는 중', note: '④의 거울: B 버튼이 초록, A 버튼은 잠김.',
+    a: { status: '상대가 말하는 중', big: '상대가 말하는 중…', dim: true, btn: 'off' },
+    b: { status: `${wave()} 聞いています`, live: true, big: '夜9時…', dim: true, orig: '話し終わると自動で止まります', btn: 'live' }, dir: 'B → A' },
+  { id: 'b-play', title: '⑥ A에게 번역 재생 중', note: 'A 쪽에 큰 한국어 번역문 + 재생 표시.',
+    a: { status: `${wave()} 재생 중`, live: true, big: EX.b1[1], orig: '상대: ' + EX.b1[0], play: '🔊 내 목소리로 재생 중', btn: 'off' },
+    b: { status: '相手に再生中', big: EX.b1[0], orig: '→ ' + EX.b1[1], btn: 'off' }, dir: 'B → A' },
+  { id: 'b-retry', title: '⑦ 잘 못 알아들음', note: '말한 사람 쪽에만 다시 말해 달라는 안내. 상대 쪽은 대기.',
+    a: { status: '대기', big: '상대가 다시 말할 차례예요', dim: true, btn: 'off' },
+    b: { status: 'もう一度', big: 'よく聞き取れませんでした。もう一度話してください。', orig: '', btn: 'on' }, dir: '' },
+];
+function half(side, s, top) {
+  const lang = side === 'a' ? 'A · 한국어 (나)' : 'B · 日本語 (相手)';
+  const label = side === 'a' ? '말하기' : '話す';
+  const sub = side === 'a' ? '한국어 → 日本語' : '日本語 → 한국어';
+  const btnText = s.btn === 'live' ? (side === 'a' ? '듣는 중… 누르면 끝' : '聞いています…') : label;
+  return `<div class="half ${side} ${top ? 'top' : ''}">
+    <div class="who">${lang}<span class="status ${s.live ? 'live' : ''}">${s.status}</span></div>
+    <div class="main">
+      <div class="big ${s.dim ? 'dim' : ''}">${s.big}</div>
+      ${s.orig ? `<div class="orig">${s.orig}</div>` : ''}
+      ${s.play ? `<div class="play">${s.play} ${wave()}</div>` : ''}
+    </div>
+    <button class="talk ${s.btn === 'off' ? 'off' : ''} ${s.btn === 'live' ? 'live' : ''}">${btnText}<small>${sub}</small></button>
+  </div>`;
+}
+function strip(st) {
+  return `<div class="strip">
+    <span class="pill local">🔒 기기 안 ${R()}</span><span class="pill off">오프라인</span>
+    <span class="dir">${st.dir ? st.dir.replace('→', '<b>→</b>') : '⇅'}</span>
+    <span class="ico" title="출력 목소리">👤</span><span class="ico" title="카메라">📷</span><span class="ico" title="설정·내 목소리">⚙️</span>
+  </div>`;
+}
+const phone = st => `<div class="phone"><div class="ribbon">시안 · 예시 데이터 · 실제 동작 화면 아님 ${D('회전 화면')}</div>
+  ${half('b', st.b, true)}${strip(st)}${half('a', st.a, false)}</div>`;
+
+const q = new URLSearchParams(location.search);
+const only = q.get('state');
+if (q.get('full') === '1') document.body.classList.add('full');
+document.getElementById('app').innerHTML = STATES.filter(s => !only || s.id === only)
+  .map(s => `<div class="cell" data-state="${s.id}"><div class="cap">${s.title}<small>${s.note}</small></div>${phone(s)}</div>`).join('');
+</script>
+</body>
+</html>

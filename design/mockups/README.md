@@ -31,3 +31,15 @@
 - 갤럭시 S22 울트라 Chrome의 실제 CSS 화면 폭: 측정 안 함. 시안은 360 CSS px 폭으로 그림.
 - 실제 휴대폰에서 이 페이지를 열어 본 적 없음(배포 보류).
 - 글자 대비·접근성 검사는 눈으로만 봄.
+
+## 마주보기형 기본 시안 (2026-11-30, 사용자 피드백 반영)
+- 파일: `face-to-face.html`, 스크린샷 `shots/f2f-1-idle.png` ~ `f2f-7-b-retry.png`, 전체 `shots/f2f-all.png`, 다시 찍기 `node design/mockups/shoot-f2f.cjs`
+- 다음 기본 UI 방향: **마주보기형**. 폰 한 대를 사이에 두고, 위쪽 절반(상대 B의 큰 번역문 + B의 말하기 버튼)을 180° 돌림. 아래쪽 절반은 소유자 A.
+- 가운데 띠: 기기 안 처리·오프라인 표시, 번역 방향(A → B / B → A), 출력 목소리·카메라·설정(내 목소리) 버튼.
+- 상태 7개: ① 대기 ② A가 말하는 중 ③ A의 말 번역 중 ④ B에게 재생 중 ⑤ B가 말하는 중 ⑥ A에게 재생 중 ⑦ 잘 못 알아들음.
+  말하는 사람 버튼은 초록(듣는 중), 다른 쪽 버튼은 잠김. 재생은 듣는 사람 쪽에 큰 번역문 + 재생 표시.
+- 화면 크기 384 × 824 CSS px: 갤럭시 S22 울트라 크롬 **공개 수치**(https://blisk.io/devices/details/galaxy-s22-ultra ,
+  https://deviceatlas.com/blog/viewport-resolution-diagonal-screen-size-and-dpi-most-popular-smartphones ). 기기에서 직접 잰 값 아님.
+  크롬 주소창이 보이면 실제 높이는 더 작음(확실하지 않음).
+- 휴대폰에서 한 상태만 화면 가득 보기: `face-to-face.html?state=a-play&full=1` (배포 전이라 아직 휴대폰에서 못 엶).
+- 아직 없는 것: 카메라·내 목소리·삭제 화면의 마주보기형 버전(이전 3안 비교 시안의 ④~⑦ 참고), 실제 앱 구현.
