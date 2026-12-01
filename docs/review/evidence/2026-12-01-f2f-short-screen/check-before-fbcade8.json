@@ -1,0 +1,238 @@
+[
+ {
+  "vp": "320×560",
+  "state": "idle",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-idle.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-a-listen.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-translate",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-a-translate.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-play",
+  "issues": [
+   "B(위·180°) play↔버튼 겹침",
+   "B(위·180°) 본문이 영역보다 큼(104>94)"
+  ],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-a-play.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-b-listen.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-play",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-b-play.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-retry",
+  "issues": [
+   "B(위·180°) 본문이 영역보다 큼(97>94)"
+  ],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "320x560-b-retry.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "idle",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-idle.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-a-listen.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-translate",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-a-translate.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-play",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-a-play.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-b-listen.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-play",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-b-play.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-retry",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "360x640-b-retry.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "idle",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-idle.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-a-listen.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-translate",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-a-translate.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-play",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-a-play.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-listen",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-b-listen.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-play",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-b-play.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-retry",
+  "issues": [],
+  "talks": [
+   92,
+   92
+  ],
+  "strip": 48,
+  "shot": "384x824-b-retry.png"
+ }
+]

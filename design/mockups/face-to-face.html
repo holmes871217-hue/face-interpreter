@@ -30,13 +30,18 @@ header.page p { margin: 4px 0; color: var(--muted); font-size: 13px; }
 .phone { width: var(--W); height: var(--H); background: var(--card); border-radius: 30px; overflow: hidden; position: relative;
   box-shadow: 0 0 0 9px #1f2329, 0 10px 26px rgba(0,0,0,.2); display: flex; flex-direction: column; }
 body.full .phone { width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; }
+/* Sizes follow the phone's height (container units): at 824 px they are the original sizes, on shorter screens
+   (320×560, 360×640) text, gaps and the talk buttons shrink so the partner's translation and playback line never run
+   into the talk button. The 180° top half and one talk button per language stay as they are. */
+.phone { container-type: size; }
 body.full header.page, body.full .cap { display: none; }
 body.full .grid { padding: 0; }
 .ribbon { flex: none; text-align: center; font-size: 10.5px; font-weight: 700; color: #5a4300; padding: 2px 0;
   background: repeating-linear-gradient(-45deg, #fff4c4, #fff4c4 8px, #ffeaa0 8px, #ffeaa0 16px); }
 
 /* one person's half; the top half is the partner's, turned 180° */
-.half { flex: 1; display: flex; flex-direction: column; padding: 12px 14px 14px; gap: 8px; min-height: 0; }
+.half { flex: 1; display: flex; flex-direction: column; padding: clamp(6px, 1.46cqh, 12px) 14px clamp(8px, 1.7cqh, 14px);
+  gap: clamp(4px, 1cqh, 8px); min-height: 0; }
 .half.top { transform: rotate(180deg); }
 .half.a { background: linear-gradient(#fff, var(--a-soft)); }
 .half.b { background: linear-gradient(#fff, var(--b-soft)); }
@@ -44,12 +49,14 @@ body.full .grid { padding: 0; }
 .half.a .who { color: var(--a); } .half.b .who { color: var(--b); }
 .who .status { margin-left: auto; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
 .who .status.live { color: var(--ok); }
-.main { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 0; }
-.big { font-size: 27px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; }
-.big.dim { color: #9aa1ab; font-weight: 700; font-size: 22px; }
-.orig { font-size: 13px; color: var(--muted); }
+.main { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: clamp(3px, .73cqh, 6px); min-height: 0; }
+.big { font-size: clamp(20px, 3.3cqh, 27px); font-weight: 800; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.big.dim { color: #9aa1ab; font-weight: 700; font-size: clamp(18px, 2.7cqh, 22px); }
+.orig { font-size: clamp(12px, 1.6cqh, 13px); color: var(--muted); overflow-wrap: anywhere; }
 .play { font-size: 12px; color: var(--ok); font-weight: 700; display: inline-flex; gap: 5px; align-items: center; }
-.talk { flex: none; height: 92px; border: 0; border-radius: 22px; color: #fff; font-size: 21px; font-weight: 800;
+/* Talk button: 92 px on the 824 px screen, never below 60 px (still a large touch target). */
+.talk { flex: none; height: clamp(60px, 11.2cqh, 92px); border: 0; border-radius: clamp(16px, 2.7cqh, 22px); color: #fff;
+  font-size: clamp(18px, 2.55cqh, 21px); font-weight: 800;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .talk small { font-size: 12px; font-weight: 600; opacity: .9; }
 .half.a .talk { background: var(--a); } .half.b .talk { background: var(--b); }
