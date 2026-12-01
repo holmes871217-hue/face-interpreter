@@ -4,11 +4,11 @@ import { MicCapture, resample, stopAllPlayback, trimToSpeech } from '../lib/audi
 import { ASR_CANDIDATES, MT_CANDIDATES, runAsr, translate } from '../lib/engines';
 import { currentSeq, entriesSince } from '../lib/net';
 import { synthesizeVerified } from '../lib/tts';
+import { runTurn, type Phase } from '../lib/turn';
 import { fmtMs, record, setState, useStore } from '../store';
 import { ErrorBox, Section } from '../ui';
 import { useVoiceProfiles, voiceRefOf } from './TtsPanel';
 
-type Phase = 'idle' | 'listening' | 'asr' | 'mt' | 'tts' | 'speaking';
 interface Turn {
   id: number; side: 'A' | 'B'; src: Lang; tgt: Lang; source: string; translation: string; voice: string;
   t: { endDetect: number | null; prep: number; asr: number; mt: number; ttfa: number; firstPlay: number | null; toFirstAudio: number | null; toPlaybackEnd: number | null };
@@ -57,49 +57,53 @@ export function PipelinePanel() {
     // cancels the rest of the turn, so this turn's voice can never start (or keep playing) afterwards.
     const ac = new AbortController();
     abort.current = ac;
-    const stopped = () => { if (ac.signal.aborted) throw new Error('중단됨'); };
-    try {
-      setPhase('listening');
-      cap.current = new MicCapture({ vad: true, hangoverMs, maxMs: 20000, onLevel: r => setLevel(r) });
-      const done = await cap.current.start();
-      const r = await done;
-      if (r.stoppedBy === 'abort') throw new Error('중단됨');
-      t.endDetect = r.endDetectMs;
-      const tEnd = performance.now();   // the moment the utterance end was decided
-      setPhase('asr');
-      const pcm16 = await resample(trimToSpeech(r), r.sampleRate, 16000);
-      t.prep = performance.now() - tEnd;
-      const a = await runAsr(asr, src, pcm16);
-      t.asr = a.ms; row.source = a.text;
-      stopped();
-      if (!a.text) throw new Error('인식된 말이 없습니다');
-      upsert(row);
-      setPhase('mt');
-      const m = await translate(mt, a.text, src, tgt, mtPivot, mtNoRepeat);
-      t.mt = m.ms; row.translation = m.text;
-      upsert(row);
-      stopped();
-      setPhase('tts');
-      const tTts = performance.now();
-      // Microphone is closed at this point; nothing records while the translation is played (echo prevention).
-      // Stable mode: whole take, checked for truncation/silence/runaway, retried before anything is played.
-      const p = synthesizeVerified(m.text, tgt, ref, { signal: ac.signal });
-      setPhase('speaking');
-      const tr = await p;
-      t.ttfa = tr.ttfaMs;
-      t.firstPlay = tr.firstPlayMs;
-      t.toFirstAudio = tr.firstPlayMs != null ? tTts - tEnd + tr.firstPlayMs : null;
-      t.toPlaybackEnd = tr.playbackEndMs != null ? tTts - tEnd + tr.playbackEndMs : null;
-      row.status = tr.ok ? `재생 완료${tr.attempts > 1 ? ` (${tr.attempts}번째 합성 사용)` : ''}` : `재생(검사 실패: ${tr.rejected.join(', ')})`;
-    } catch (e) {
-      row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
-      if (!String(e).includes('중단')) setErr(String(e));
-    }
-    await new Promise(res => setTimeout(res, 300));
-    row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
-    upsert(row);
-    await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
-    setPhase('idle'); setSide(null); if (abort.current === ac) abort.current = null;
+    // Listening ends at once on "통역 중단", even while the permission prompt is still open (MicCapture.start), and
+    // runTurn then skips recognition/translation/playback and always returns the screen to 대기.
+    await runTurn({
+      signal: ac.signal,
+      setPhase,
+      newCapture: () => (cap.current = new MicCapture({ vad: true, hangoverMs, maxMs: 20000, onLevel: r => setLevel(r) })),
+      afterCapture: async (r, stopped) => {
+        t.endDetect = r.endDetectMs;
+        const tEnd = performance.now();   // the moment the utterance end was decided
+        setPhase('asr');
+        const pcm16 = await resample(trimToSpeech(r), r.sampleRate, 16000);
+        t.prep = performance.now() - tEnd;
+        const a = await runAsr(asr, src, pcm16);
+        t.asr = a.ms; row.source = a.text;
+        stopped();
+        if (!a.text) throw new Error('인식된 말이 없습니다');
+        upsert(row);
+        setPhase('mt');
+        const m = await translate(mt, a.text, src, tgt, mtPivot, mtNoRepeat);
+        t.mt = m.ms; row.translation = m.text;
+        upsert(row);
+        stopped();
+        setPhase('tts');
+        const tTts = performance.now();
+        // Microphone is closed at this point; nothing records while the translation is played (echo prevention).
+        // Stable mode: whole take, checked for truncation/silence/runaway, retried before anything is played.
+        const p = synthesizeVerified(m.text, tgt, ref, { signal: ac.signal });
+        setPhase('speaking');
+        const tr = await p;
+        t.ttfa = tr.ttfaMs;
+        t.firstPlay = tr.firstPlayMs;
+        t.toFirstAudio = tr.firstPlayMs != null ? tTts - tEnd + tr.firstPlayMs : null;
+        t.toPlaybackEnd = tr.playbackEndMs != null ? tTts - tEnd + tr.playbackEndMs : null;
+        row.status = tr.ok ? `재생 완료${tr.attempts > 1 ? ` (${tr.attempts}번째 합성 사용)` : ''}` : `재생(검사 실패: ${tr.rejected.join(', ')})`;
+      },
+      onError: e => {
+        row.status = '실패: ' + (e instanceof Error ? e.message : String(e));
+        if (!String(e).includes('중단')) setErr(String(e));
+      },
+      wrapUp: async () => {
+        await new Promise(res => setTimeout(res, 300));
+        row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
+        upsert(row);
+        await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
+      },
+    });
+    setSide(null); if (abort.current === ac) abort.current = null;
   };
 
   // "통역 중단": stop listening, cancel the running turn (generation, checks, playback via the signal) and silence any

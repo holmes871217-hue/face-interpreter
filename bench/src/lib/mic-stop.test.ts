@@ -1,5 +1,7 @@
 // GPT review on b635be1: stop('abort') while getUserMedia is still pending, then a late permission answer.
 // The turn must end, a late microphone must be closed at once and no audio graph may be built.
+// GPT review MIC-STOP-PENDING on 0d7e2e8: the stop must end the turn even if the permission prompt (or the audio
+// context's resume) is never answered, and the screen must go back to 대기 without recognition, translation or playback.
 // Fake devices only: fake getUserMedia (answers held by the test), fake tracks, fake AudioContext/AudioWorkletNode.
 // No real microphone, no user data.
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -8,13 +10,22 @@ interface FakeTrack { stopped: boolean; stop(): void }
 const graph = { sources: 0, nodes: 0, connects: 0, disconnects: 0 };
 let lastNode: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; close(): void } } | null = null;
 
+let fakeCtx: FakeAudioContext | null = null;
+/** resume() answers the test releases (only asked when the context is not running). */
+const resumes: { ok: () => void; fail: () => void }[] = [];
 class FakeAudioContext {
   state = 'running';
+  constructor() { fakeCtx = this; }
+  resume() {
+    return new Promise<void>((res, rej) => resumes.push({
+      ok: () => { this.state = 'running'; res(); },
+      fail: () => rej(Object.assign(new Error('resume failed'), { name: 'InvalidStateError' })),
+    }));
+  }
   sampleRate = 16000;
   currentTime = 0;
   destination = {};
   audioWorklet = { addModule: async () => {} };
-  async resume() {}
   createMediaStreamSource() { graph.sources++; return { connect() { graph.connects++; }, disconnect() { graph.disconnects++; } }; }
   createGain() { return { gain: { value: 1 }, connect(x: unknown) { graph.connects++; return x; } }; }
 }
@@ -47,12 +58,16 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 } });
 
 const { MicCapture } = await import('./audio');
+const { runTurn } = await import('./turn');
+type Phase = import('./turn').Phase;
+let unhandled = 0;
+process.on('unhandledRejection', () => { unhandled++; });
 const tick = () => new Promise(r => setTimeout(r, 0));
 const opts = { vad: false, hangoverMs: 500, maxMs: 20000 };
 /** start() with a watchdog: a capture that never ends fails the test instead of hanging. */
 const settle = <T>(p: Promise<T>, ms = 100) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`still pending after ${ms} ms`)), ms))]);
 
-beforeEach(() => { pending.length = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
+beforeEach(() => { pending.length = 0; resumes.length = 0; unhandled = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
 
 describe('MicCapture stopped while the permission prompt is open', () => {
   it('late grant after stop: the turn ends with stoppedBy abort, the late track is stopped, no graph is built', async () => {
@@ -123,5 +138,139 @@ describe('MicCapture stopped while the permission prompt is open', () => {
     expect(tracks[0].stopped).toBe(true);
     expect(graph.disconnects).toBeGreaterThan(0);
     expect(oldTracks[0].stopped).toBe(true);       // the aborted turn's late track stayed closed
+  });
+});
+
+describe('MicCapture stopped while a setup step is never answered (MIC-STOP-PENDING)', () => {
+  it('permission never answered: the stop ends the turn within 100 ms; a later grant closes only that turn\'s tracks', async () => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    expect(pending.length).toBe(1);
+    cap.stop('abort');                              // the prompt stays open
+    const r = await settle(p);
+    expect(r.stoppedBy).toBe('abort');
+    expect(graph.sources + graph.nodes + graph.connects).toBe(0);
+    const late = pending[0].grant();                // answered long after the turn ended
+    await tick();
+    expect(late.every(t => t.stopped)).toBe(true);
+    expect(graph.sources + graph.nodes + graph.connects).toBe(0);
+    expect(unhandled).toBe(0);
+  });
+
+  it('permission never answered, refused later: no error surfaces anywhere', async () => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    cap.stop('abort');
+    expect((await settle(p)).stoppedBy).toBe('abort');
+    pending[0].deny();
+    await tick(); await tick();
+    expect(unhandled).toBe(0);
+  });
+
+  it('audio context resume never answered: the stop ends the turn, the microphone is never asked, a later resume failure is swallowed', async () => {
+    fakeCtx!.state = 'suspended';
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    expect(resumes.length).toBe(1);
+    cap.stop('abort');
+    expect((await settle(p)).stoppedBy).toBe('abort');
+    resumes[0].fail();                              // fails after the stop
+    await tick(); await tick();
+    expect(unhandled).toBe(0);
+    expect(calls).toBe(0);
+    fakeCtx!.state = 'running';
+  });
+
+  it('audio context resume answered late (success): still no permission prompt for the stopped turn', async () => {
+    fakeCtx!.state = 'suspended';
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    cap.stop('abort');
+    expect((await settle(p)).stoppedBy).toBe('abort');
+    resumes[0].ok();
+    await tick(); await tick();
+    expect(calls).toBe(0);
+    expect(graph.nodes).toBe(0);
+  });
+});
+
+describe('interpreting turn (runTurn) stopped while the permission prompt is open', () => {
+  function steps(capture: () => InstanceType<typeof MicCapture>, ac: AbortController) {
+    const st = { phases: [] as Phase[], asr: 0, mt: 0, tts: 0, errors: [] as string[], wrapUps: 0, recorded: [] as number[] };
+    const turn = runTurn({
+      signal: ac.signal,
+      setPhase: ph => st.phases.push(ph),
+      newCapture: capture,
+      afterCapture: async (r, stopped) => {          // fake recognition → translation → playback
+        st.asr++; st.recorded.push(r.pcm.length); stopped();
+        st.mt++; stopped();
+        st.tts++;
+      },
+      onError: e => st.errors.push(e instanceof Error ? e.message : String(e)),
+      wrapUp: async () => { st.wrapUps++; },
+    });
+    return { st, turn };
+  }
+
+  it('the screen returns to 대기 with no recognition, translation or playback; the next turn works; the old late grant does not touch it', async () => {
+    // Turn 1: the prompt stays open, the user presses "통역 중단" (stopAll: capture stop, then the turn signal).
+    let cap1!: InstanceType<typeof MicCapture>;
+    const ac1 = new AbortController();
+    const t1 = steps(() => (cap1 = new MicCapture(opts)), ac1);
+    await tick();
+    expect(t1.st.phases).toEqual(['listening']);
+    cap1.stop('abort'); ac1.abort();
+    await settle(t1.turn);
+    expect(t1.st.phases.at(-1)).toBe('idle');
+    expect([t1.st.asr, t1.st.mt, t1.st.tts]).toEqual([0, 0, 0]);
+    expect(t1.st.errors).toEqual(['중단됨']);         // shown as a stop, not as an error box
+    expect(t1.st.wrapUps).toBe(1);
+
+    // Turn 2 starts while turn 1's prompt is still unanswered.
+    let cap2!: InstanceType<typeof MicCapture>;
+    const t2 = steps(() => (cap2 = new MicCapture(opts)), new AbortController());
+    await tick();
+    expect(pending.length).toBe(2);
+    const newTracks = pending[1].grant();
+    await tick();
+    expect(graph.sources).toBe(1);
+
+    // Turn 1's prompt is answered now: only turn 1's tracks are closed.
+    const oldTracks = pending[0].grant();
+    await tick();
+    expect(oldTracks.every(t => t.stopped)).toBe(true);
+    expect(newTracks[0].stopped).toBe(false);
+    expect(graph.sources).toBe(1);
+    expect(graph.nodes).toBe(1);
+
+    lastNode!.port.onmessage!({ data: new Float32Array(1600).fill(0.05) });
+    cap2.stop('manual');
+    await settle(t2.turn);
+    expect(t2.st.recorded).toEqual([1600]);         // turn 2's own recording, untouched by turn 1
+    expect([t2.st.asr, t2.st.mt, t2.st.tts]).toEqual([1, 1, 1]);
+    expect(t2.st.errors).toEqual([]);
+    expect(t2.st.phases.at(-1)).toBe('idle');
+    expect(newTracks[0].stopped).toBe(true);
+    expect([t1.st.asr, t1.st.mt, t1.st.tts]).toEqual([0, 0, 0]);
+    expect(unhandled).toBe(0);
+  });
+
+  it('turn stopped while the prompt is open and refused later: 대기, no pipeline calls, no error', async () => {
+    let cap!: InstanceType<typeof MicCapture>;
+    const ac = new AbortController();
+    const t = steps(() => (cap = new MicCapture(opts)), ac);
+    await tick();
+    cap.stop('abort'); ac.abort();
+    await settle(t.turn);
+    pending[0].deny();
+    await tick(); await tick();
+    expect(t.st.phases).toEqual(['listening', 'idle']);
+    expect(t.st.asr + t.st.mt + t.st.tts).toBe(0);
+    expect(t.st.errors).toEqual(['중단됨']);
+    expect(unhandled).toBe(0);
   });
 });

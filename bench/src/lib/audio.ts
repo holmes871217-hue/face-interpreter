@@ -20,7 +20,16 @@ export interface CaptureOptions {
 }
 
 let sharedCtx: AudioContext | null = null;
-let workletLoaded = false;
+let workletLoading: Promise<void> | null = null;
+
+/** Loads the capture worklet once; captures that start while it is loading share the same load. */
+function loadCaptureWorklet(ctx: AudioContext): Promise<void> {
+  if (!workletLoading) {
+    workletLoading = ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href)
+      .catch(e => { workletLoading = null; throw e; });
+  }
+  return workletLoading;
+}
 
 /** One AudioContext for capture and playback; must be created/resumed from a user gesture (iOS). */
 export async function audioContext(): Promise<AudioContext> {
@@ -46,54 +55,61 @@ export class MicCapture {
   /** The result, kept once finished, so a stop that comes before start() has a promise to resolve still ends the turn. */
   private final: CaptureResult | null = null;
 
-  constructor(private opts: CaptureOptions) {}
+  /** Resolves when the capture finishes for any reason; start() races its setup steps against it. */
+  private readonly stopped: Promise<void>;
+  private signalStopped!: () => void;
+
+  constructor(private opts: CaptureOptions) {
+    this.stopped = new Promise<void>(r => { this.signalStopped = r; });
+  }
 
   /** Opens the microphone and resolves with the recording when capture ends (VAD, stop(), max length).
-   *  stop() may come at any time, also while the permission prompt or the worklet load is still pending: the turn then
-   *  ends with stoppedBy = the stop reason, a microphone granted later is closed at once and no audio graph is built,
-   *  and a permission refused after the stop is not reported as an error. */
+   *  stop() may come at any time, also while the audio context, the worklet load or the permission prompt is still
+   *  pending: start() then returns at once (it does not wait for those steps), the turn ends with stoppedBy = the stop
+   *  reason, a microphone granted later is closed at once and never connected, and a step that fails after the stop
+   *  (permission refused, resume failed) is not reported as an error. Each capture only ever closes its own tracks. */
   async start(): Promise<Promise<CaptureResult>> {
     const result = new Promise<CaptureResult>(r => { this.resolve = r; if (this.final) r(this.final); });
     if (this.done) return result;                       // stopped before it started: no permission prompt at all
-    const ctx = await audioContext();
-    if (this.done) return result;
-    if (!workletLoaded) {
-      try {
-        await ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href);
-        workletLoaded = true;
-      } catch (e) {
-        if (this.done) return result;
-        this.done = true;
-        throw e;
-      }
-    }
-    if (this.done) return result;
-    let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const c = await this.untilStopped(audioContext());
+      if (!c) return result;
+      const ctx = c.v;
+      if (!(await this.untilStopped(loadCaptureWorklet(ctx)))) return result;
+      const s = await this.untilStopped(
+        navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        }),
+        // Granted after the stop: close this turn's microphone at once and do not connect anything.
+        late => late.getTracks().forEach(t => t.stop()),
+      );
+      if (!s) return result;
+      this.stream = s.v;
+      this.sr = ctx.sampleRate;
+      this.src = ctx.createMediaStreamSource(this.stream);
+      this.node = new AudioWorkletNode(ctx, 'pcm-capture');
+      this.node.port.onmessage = e => this.onFrame(e.data as Float32Array);
+      this.src.connect(this.node);
+      // Keep the graph pulling without sending the mic to the speaker.
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      this.node.connect(mute).connect(ctx.destination);
+      return result;
     } catch (e) {
-      if (this.done) return result;                    // refused after the user had already stopped: just end the turn
+      if (this.done) return result;                    // failed after the user had already stopped: just end the turn
       this.done = true;
       throw e;
     }
-    if (this.done) {
-      // Granted after the stop: close the microphone at once and do not connect anything.
-      stream.getTracks().forEach(t => t.stop());
-      return result;
-    }
-    this.stream = stream;
-    this.sr = ctx.sampleRate;
-    this.src = ctx.createMediaStreamSource(this.stream);
-    this.node = new AudioWorkletNode(ctx, 'pcm-capture');
-    this.node.port.onmessage = e => this.onFrame(e.data as Float32Array);
-    this.src.connect(this.node);
-    // Keep the graph pulling without sending the mic to the speaker.
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    this.node.connect(mute).connect(ctx.destination);
-    return result;
+  }
+
+  /** Waits for a setup step unless stop() comes first. On a stop it returns null at once and leaves the step to finish
+   *  on its own: `late` receives a value that still arrives (to release it) and a late failure is swallowed. */
+  private async untilStopped<T>(step: Promise<T>, late?: (v: T) => void): Promise<{ v: T } | null> {
+    const won = await Promise.race([step.then(v => ({ v })), this.stopped.then(() => null)]);
+    if (won && !this.done) return won;
+    if (won) late?.(won.v);                            // arrived in the same moment as the stop
+    else step.then(v => late?.(v), () => { /* failed after the stop: the turn has already ended */ });
+    return null;
   }
 
   private onFrame(buf: Float32Array) {
@@ -124,6 +140,7 @@ export class MicCapture {
   private finish(reason: CaptureResult['stoppedBy']) {
     if (this.done) return;
     this.done = true;
+    this.signalStopped();
     this.stopReason = reason;
     this.node?.port.close();
     this.src?.disconnect();
