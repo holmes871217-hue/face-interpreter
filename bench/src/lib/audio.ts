@@ -43,18 +43,47 @@ export class MicCapture {
   private framesSeen = 0;
   private samples = 0;
   private done = false;
+  /** The result, kept once finished, so a stop that comes before start() has a promise to resolve still ends the turn. */
+  private final: CaptureResult | null = null;
 
   constructor(private opts: CaptureOptions) {}
 
+  /** Opens the microphone and resolves with the recording when capture ends (VAD, stop(), max length).
+   *  stop() may come at any time, also while the permission prompt or the worklet load is still pending: the turn then
+   *  ends with stoppedBy = the stop reason, a microphone granted later is closed at once and no audio graph is built,
+   *  and a permission refused after the stop is not reported as an error. */
   async start(): Promise<Promise<CaptureResult>> {
+    const result = new Promise<CaptureResult>(r => { this.resolve = r; if (this.final) r(this.final); });
+    if (this.done) return result;                       // stopped before it started: no permission prompt at all
     const ctx = await audioContext();
+    if (this.done) return result;
     if (!workletLoaded) {
-      await ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href);
-      workletLoaded = true;
+      try {
+        await ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href);
+        workletLoaded = true;
+      } catch (e) {
+        if (this.done) return result;
+        this.done = true;
+        throw e;
+      }
     }
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    if (this.done) return result;
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (e) {
+      if (this.done) return result;                    // refused after the user had already stopped: just end the turn
+      this.done = true;
+      throw e;
+    }
+    if (this.done) {
+      // Granted after the stop: close the microphone at once and do not connect anything.
+      stream.getTracks().forEach(t => t.stop());
+      return result;
+    }
+    this.stream = stream;
     this.sr = ctx.sampleRate;
     this.src = ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(ctx, 'pcm-capture');
@@ -64,7 +93,7 @@ export class MicCapture {
     const mute = ctx.createGain();
     mute.gain.value = 0;
     this.node.connect(mute).connect(ctx.destination);
-    return new Promise<CaptureResult>(r => { this.resolve = r; });
+    return result;
   }
 
   private onFrame(buf: Float32Array) {
@@ -102,12 +131,13 @@ export class MicCapture {
     this.stream?.getTracks().forEach(t => t.stop());
     const pcm = concat(this.chunks);
     const durationMs = (pcm.length / this.sr) * 1000;
-    this.resolve?.({
+    this.final = {
       pcm, sampleRate: this.sr,
       speechStartMs: this.speechStart, speechEndMs: this.lastVoiced,
       endDetectMs: this.lastVoiced !== null ? durationMs - this.lastVoiced : null,
       stoppedBy: this.stopReason, durationMs,
-    });
+    };
+    this.resolve?.(this.final);
     this.chunks = [];
   }
 }
