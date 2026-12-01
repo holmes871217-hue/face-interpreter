@@ -230,3 +230,30 @@ describe('streaming players are released when the stream ends after playback has
     expect(activePlaybackCount()).toBe(0);
   });
 });
+
+describe('stable mode tells the screen when playback really starts', () => {
+  it('onPlayStart fires once, after generation and checks, right before the take starts playing', async () => {
+    install();
+    let startedAtCall = -1, calls = 0;
+    const verify: Verifier = async () => { expect(calls).toBe(0); return { text: 'good morning', cer: 0, ms: 1 }; };
+    const p = synthesizeVerified('Good morning.', 'en', { kind: 'auto' }, { play: true, maxAttempts: 1, verify,
+      onPlayStart: () => { calls++; startedAtCall = sources.filter(s => s.started).length; } });
+    for (let i = 0; i < 20 && sounding() === 0; i++) await tick();
+    expect(calls).toBe(1);
+    expect(startedAtCall).toBe(0);                    // nothing was playing yet when it fired
+    expect(sounding()).toBe(1);
+    finishAll();
+    await p;
+    expect(calls).toBe(1);
+  });
+
+  it('a run stopped before playback never reports playback', async () => {
+    install();
+    const ac = new AbortController();
+    let calls = 0;
+    const verify: Verifier = async () => { ac.abort(); return { text: 'good morning', cer: 0, ms: 1 }; };
+    await expect(synthesizeVerified('Good morning.', 'en', { kind: 'auto' }, { play: true, signal: ac.signal, verify, maxAttempts: 1, onPlayStart: () => { calls++; } }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toBe(0);
+  });
+});

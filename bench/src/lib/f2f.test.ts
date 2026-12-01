@@ -1,6 +1,6 @@
 // 마주보기 screen: which text and button state each half shows, per interpreting state. Example text only.
 import { describe, expect, it } from 'vitest';
-import { F2F_DEMO, sideView, T, type F2FState } from './f2f';
+import { F2F_DEMO, sideView, T, textFreeRecord, type F2FState } from './f2f';
 
 const v = (id: string, side: 'A' | 'B', lang: 'ko' | 'ja' = side === 'A' ? 'ko' : 'ja') => sideView(side, F2F_DEMO[id], lang);
 
@@ -25,6 +25,17 @@ describe('마주보기 screen states', () => {
     expect(v('a-translate', 'B')).toMatchObject({ big: '翻訳中…', dim: true, btn: 'off' });
   });
 
+  it('recognising A: neither half claims the partner is still speaking or that translation has started', () => {
+    const s: F2FState = { ...F2F_DEMO['a-listen'], phase: 'asr' };
+    expect(sideView('B', s, 'ja')).toMatchObject({ status: T.ja.recognizing, dim: true, btn: 'off' });
+    expect(sideView('A', s, 'ko')).toMatchObject({ status: T.ko.recognizing, btn: 'off' });
+  });
+
+  it('generating the voice for B (before playback starts): "preparing", no playing line yet', () => {
+    const s: F2FState = { ...F2F_DEMO['a-play'], phase: 'tts' };
+    expect(sideView('B', s, 'ja')).toMatchObject({ status: T.ja.preparing, live: false, play: undefined });
+  });
+
   it('playing to B: B sees the big translation with the playing line, A sees what is being played', () => {
     expect(v('a-play', 'B')).toMatchObject({ big: '何時まで開いていますか？', play: '再生中', live: true, btn: 'off' });
     expect(v('a-play', 'A')).toMatchObject({ big: '몇 시까지 하나요?', small: '→ 何時まで開いていますか？', status: '상대에게 재생 중', btn: 'off' });
@@ -44,6 +55,14 @@ describe('마주보기 screen states', () => {
   it('models not loaded: both buttons locked with a hint', () => {
     expect(v('not-ready', 'A')).toMatchObject({ btn: 'off', big: T.ko.loadFirst });
     expect(v('not-ready', 'B')).toMatchObject({ btn: 'off', big: T.ja.loadFirst });
+  });
+
+  it('a 마주보기 turn is saved without its text: timings kept, source and translation blanked', () => {
+    const row = { id: 1, side: 'A', source: '몇 시까지 하나요?', translation: '何時まで開いていますか？', t: { asr: 120, mt: 340 }, status: '재생 완료' };
+    const r = textFreeRecord(row);
+    expect(r).toMatchObject({ id: 1, side: 'A', source: '', translation: '', t: { asr: 120, mt: 340 }, status: '재생 완료', textSaved: false });
+    expect(JSON.stringify(r)).not.toContain('몇 시까지');
+    expect(row.source).toBe('몇 시까지 하나요?');   // the on-screen row is not changed
   });
 
   it('every language has every interface word', () => {

@@ -10,6 +10,7 @@ import { NetworkPanel } from './panels/NetworkPanel';
 import { PipelinePanel } from './panels/PipelinePanel';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { TtsPanel } from './panels/TtsPanel';
+import { useInterpreter } from './panels/useInterpreter';
 import { useStore } from './store';
 
 const TABS = [
@@ -41,10 +42,17 @@ export function App() {
     try { return (localStorage.getItem('tab') as Tab) || 'device'; } catch { return 'device'; }
   });
   const [sw, setSw] = useState('확인 중');
+  // One interpreting session for the 통합 통역 and 마주보기 tabs, so only one turn can run at a time.
+  const interp = useInterpreter();
   const ready = {
     asr: useStore(s => Object.keys(s.asrLoaded).length > 0),
     mt: useStore(s => s.mtLoaded.length > 0),
     tts: useStore(s => s.ttsLoaded),
+  };
+
+  const update = async () => {
+    try { await (await navigator.serviceWorker.getRegistration())?.update(); } catch { /* ignore */ }
+    location.replace(new URL(`./?v=${latest}`, document.baseURI).href);
   };
 
   useEffect(() => { installGlobalErrorCapture(); void registerSW().then(setSw); }, []);
@@ -62,10 +70,7 @@ export function App() {
         </div>
       </header>
       {latest && (
-        <button className="update" onClick={async () => {
-          try { await (await navigator.serviceWorker.getRegistration())?.update(); } catch { /* ignore */ }
-          location.replace(new URL(`./?v=${latest}`, document.baseURI).href);
-        }}>새 버전({latest})이 있습니다 · 눌러서 업데이트</button>
+        <button className="update" onClick={update}>새 버전({latest})이 있습니다 · 눌러서 업데이트</button>
       )}
       <ReportBar />
       <nav>{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
@@ -75,8 +80,8 @@ export function App() {
         <div hidden={tab !== 'asr'}><AsrPanel /></div>
         <div hidden={tab !== 'mt'}><MtPanel /></div>
         <div hidden={tab !== 'tts'}><TtsPanel /></div>
-        <div hidden={tab !== 'f2f'}>{tab === 'f2f' && <FaceToFacePanel demo={demo} onExit={() => setTab('device')} />}</div>
-        <div hidden={tab !== 'pipe'}><PipelinePanel /></div>
+        <div hidden={tab !== 'f2f'}>{tab === 'f2f' && <FaceToFacePanel it={interp} demo={demo} onExit={() => setTab('device')} onUpdate={latest ? update : null} />}</div>
+        <div hidden={tab !== 'pipe'}><PipelinePanel it={interp} /></div>
         <div hidden={tab !== 'net'}><NetworkPanel swState={sw} /></div>
         <div hidden={tab !== 'results'}><ResultsPanel /></div>
       </main>

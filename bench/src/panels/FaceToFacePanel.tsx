@@ -1,18 +1,20 @@
 /** 마주보기 통역 화면 (사용자가 고른 "크래프트 종이" 디자인). One phone between two people: the top half is turned 180°
  *  for the partner (B), the bottom half is the owner's (A). Each half has its own talk button in its own language;
  *  the middle strip holds voice, camera and settings buttons (and 중단 while a turn is running).
- *  Uses the same interpreting session as the 통합 통역 tab (useInterpreter). `demo` shows a fixed example state. */
+ *  Uses the app's single interpreting session (shared with the 통합 통역 tab). `demo` shows a fixed example state.
+ *  Real conversations here are not saved as text (only timings), see useInterpreter `saveText`. */
 import { useEffect, useState } from 'react';
 import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
 import { F2F_DEMO, sideView, T, type F2FState, type Side, type SideView } from '../lib/f2f';
 import { setState } from '../store';
-import { NO_SPEECH, useInterpreter } from './useInterpreter';
+import { NO_SPEECH, type Interpreter } from './useInterpreter';
 
 const ICON = {
   wave: '<path d="M3 10v4"/><path d="M7 6v12"/><path d="M11 3v18"/><path d="M15 8v8"/><path d="M19 5v14"/><path d="M23 10v4"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/>',
   sliders: '<path d="M21 5h-7"/><path d="M10 5H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 19h-5"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M8 10v4"/><path d="M16 17v4"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
 };
 function Icon({ name, size = 14, sw = 2.2 }: { name: keyof typeof ICON; size?: number; sw?: number }) {
   return <svg className="f2f-ico" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw}
@@ -44,12 +46,15 @@ function Half({ side, lang, otherLang, view, top, onTalk }: {
 
 type Sheet = 'voice' | 'camera' | 'settings' | null;
 
-export function FaceToFacePanel({ onExit, demo }: { onExit: () => void; demo?: string | null }) {
-  const it = useInterpreter();
+export function FaceToFacePanel({ it, onExit, demo, onUpdate }: {
+  it: Interpreter; onExit: () => void; demo?: string | null;
+  /** Set when a newer build is deployed: shows a 새 버전 button (the app's update banner is hidden under this screen). */
+  onUpdate?: (() => void) | null;
+}) {
   const [sheet, setSheet] = useState<Sheet>(null);
-  // Leaving this screen stops a running turn (microphone, generation, playback) instead of leaving it running unseen.
-  const { stopAll } = it;
-  useEffect(() => () => stopAll(), []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving this screen stops a running turn (microphone, generation, playback) and lets the screen turn off again.
+  const { stopAll, releaseWake } = it;
+  useEffect(() => () => { stopAll(); releaseWake(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const demoState = demo ? F2F_DEMO[demo] ?? F2F_DEMO.idle : null;
   const langA: Lang = demoState ? 'ko' : it.langA, langB: Lang = demoState ? 'ja' : it.langB;
   const state: F2FState = demoState ?? {
@@ -62,7 +67,7 @@ export function FaceToFacePanel({ onExit, demo }: { onExit: () => void; demo?: s
   const talk = (s: Side, v: SideView) => () => {
     if (demoState) return;
     if (v.btn === 'live') it.finishListening();
-    else if (v.btn === 'on') void it.turn(s);
+    else if (v.btn === 'on') void it.turn(s, { saveText: false });
   };
   const showErr = !demoState && it.err && !it.err.includes(NO_SPEECH) ? it.err : null;
 
@@ -75,6 +80,7 @@ export function FaceToFacePanel({ onExit, demo }: { onExit: () => void; demo?: s
         <button className="f2f-tool" onClick={() => setSheet('voice')}><Icon name="wave" size={26} sw={1.8} />목소리</button>
         <button className="f2f-tool" onClick={() => setSheet('camera')}><Icon name="camera" size={26} sw={1.8} />카메라</button>
         <button className="f2f-tool" onClick={() => setSheet('settings')}><Icon name="sliders" size={26} sw={1.8} />설정</button>
+        {onUpdate && !busy && <button className="f2f-tool update" onClick={onUpdate}><Icon name="refresh" size={26} sw={1.8} />새 버전</button>}
       </div>
       <Half side="A" lang={langA} otherLang={langB} view={vA} top={false} onTalk={talk('A', vA)} />
       {showErr && <div className="f2f-err" role="alert">{showErr}</div>}

@@ -75,7 +75,7 @@ export function sideView(me: Side, s: F2FState, lang: Lang): SideView {
     case 'asr':
       return speaking
         ? { status: t.recognizing, live: false, big: t.recognizing + '…', dim: true, btn: 'off' }
-        : { status: t.partnerSpeaking, live: false, big: t.translating + '…', dim: true, btn: 'off' };
+        : { status: t.recognizing, live: false, big: t.recognizing + '…', dim: true, btn: 'off' };
     case 'mt':
       return speaking
         ? { status: t.translating, live: false, big: cur?.source || t.recognizing + '…', dim: !cur?.source, small: t.heard, own: true, btn: 'off' }
@@ -105,3 +105,9 @@ export const F2F_DEMO: Record<string, F2FState> = (() => {
     'not-ready': { ...base, phase: 'idle', side: null, ready: false },
   };
 })();
+
+/** A measurement record without the conversation text (for turns from the 마주보기 screen, i.e. real use): timings and
+ *  status stay, the recognised text and the translation are blanked (AGENTS.md 5장: no real text in result exports). */
+export function textFreeRecord<R extends { source: string; translation: string }>(row: R): R & { textSaved: false } {
+  return { ...row, source: '', translation: '', textSaved: false };
+}

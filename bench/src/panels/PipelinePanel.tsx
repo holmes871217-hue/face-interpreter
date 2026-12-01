@@ -2,14 +2,14 @@ import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
 import type { Phase } from '../lib/turn';
 import { fmtMs, setState } from '../store';
 import { ErrorBox, Section } from '../ui';
-import { useInterpreter } from './useInterpreter';
+import type { Interpreter } from './useInterpreter';
 
-export function PipelinePanel() {
+export function PipelinePanel({ it }: { it: Interpreter }) {
   const {
     langA, langB, hangoverMs, asr, mt, mtPivot, asrReady, mtReady, ttsLoaded, ready,
     voiceAB, setVoiceAB, voiceBA, setVoiceBA, voiceOptions,
     phase, side, turns, setTurns, err, level, turn, finishListening, stopAll,
-  } = useInterpreter();
+  } = it;
   const busy = phase !== 'idle';
   const phaseLabel: Record<Phase, string> = { idle: '대기', listening: '🎤 듣는 중', asr: '인식 중', mt: '번역 중', tts: '합성 중', speaking: '🔊 재생 중(마이크 꺼짐)' };
 
@@ -33,11 +33,11 @@ export function PipelinePanel() {
         <div className="status">상태: <b>{phaseLabel[phase]}</b>{side && ` (${side} 측)`} <div className="meter inline"><div style={{ width: `${Math.min(100, level * 600)}%` }} /></div></div>
         <div className="ab">
           <button className={`side a ${side === 'A' && phase === 'listening' ? 'live' : ''}`} disabled={!ready || (busy && !(side === 'A' && phase === 'listening'))}
-            onClick={() => phase === 'listening' ? finishListening() : turn('A')}>
+            onClick={() => phase === 'listening' ? finishListening() : void turn('A')}>
             A 말하기<br /><small>{LANG_LABEL[langA]} → {LANG_LABEL[langB]}</small>
           </button>
           <button className={`side b ${side === 'B' && phase === 'listening' ? 'live' : ''}`} disabled={!ready || (busy && !(side === 'B' && phase === 'listening'))}
-            onClick={() => phase === 'listening' ? finishListening() : turn('B')}>
+            onClick={() => phase === 'listening' ? finishListening() : void turn('B')}>
             B 말하기<br /><small>{LANG_LABEL[langB]} → {LANG_LABEL[langA]}</small>
           </button>
         </div>

@@ -1,4 +1,5 @@
-/** One interpreting session (A ↔ B turns) shared by the 통합 통역 test screen and the 마주보기 screen.
+/** One interpreting session (A ↔ B turns). App holds a single instance and passes it to both the 통합 통역 test screen
+ *  and the 마주보기 screen, so a turn started on one is visible (and stoppable) on the other.
  *  Moved out of PipelinePanel unchanged: recognition → translation → stable-mode synthesis/playback, latency
  *  measurements, "통역 중단" (stops the microphone, the running turn and any playback). */
 import { useRef, useState } from 'react';
@@ -7,6 +8,7 @@ import { MicCapture, resample, stopAllPlayback, trimToSpeech } from '../lib/audi
 import { ASR_CANDIDATES, MT_CANDIDATES, runAsr, translate } from '../lib/engines';
 import { currentSeq, entriesSince } from '../lib/net';
 import { synthesizeVerified } from '../lib/tts';
+import { textFreeRecord } from '../lib/f2f';
 import { runTurn, type Phase } from '../lib/turn';
 import { record, useStore } from '../store';
 import { useVoiceProfiles, voiceRefOf } from './TtsPanel';
@@ -53,8 +55,11 @@ export function useInterpreter() {
     try { if ('wakeLock' in navigator && !wake.current) wake.current = await navigator.wakeLock.request('screen'); } catch { /* denied */ }
   };
 
-  const turn = async (s: Side) => {
+  /** Starts a turn for side `s`. `saveText: false` (the 마주보기 screen, real conversations) keeps the recognised text and
+   *  the translation out of the saved measurement record, so the 결과 export carries timings only (AGENTS.md 5장). */
+  const turn = async (s: Side, opts: { saveText?: boolean } = {}) => {
     if (phase !== 'idle') return;
+    const saveText = opts.saveText !== false;
     setErr(null); setSide(s); setRetrySide(null); void keepAwake();
     const src = s === 'A' ? langA : langB, tgt = s === 'A' ? langB : langA;
     const vsel = s === 'A' ? voiceAB : voiceBA;
@@ -93,9 +98,8 @@ export function useInterpreter() {
         const tTts = performance.now();
         // Microphone is closed at this point; nothing records while the translation is played (echo prevention).
         // Stable mode: whole take, checked for truncation/silence/runaway, retried before anything is played.
-        const p = synthesizeVerified(m.text, tgt, ref, { signal: ac.signal });
-        setPhase('speaking');
-        const tr = await p;
+        // 'speaking' only once the checked take actually starts playing ('tts' covers generation, checks and retries).
+        const tr = await synthesizeVerified(m.text, tgt, ref, { signal: ac.signal, onPlayStart: () => setPhase('speaking') });
         t.ttfa = tr.ttfaMs;
         t.firstPlay = tr.firstPlayMs;
         t.toFirstAudio = tr.firstPlayMs != null ? tTts - tEnd + tr.firstPlayMs : null;
@@ -111,12 +115,15 @@ export function useInterpreter() {
         await new Promise(res => setTimeout(res, 300));
         row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
         upsert(row);
-        await record('pipeline', { ...row, asr: asr.id, mt: mt.id, pivot: mtPivot });
+        const saved = saveText ? row : textFreeRecord(row);
+        await record('pipeline', { ...saved, asr: asr.id, mt: mt.id, pivot: mtPivot });
       },
     });
     setSide(null); setCurrentId(null); if (abort.current === ac) abort.current = null;
   };
 
+  /** Lets the screen turn off again (the lock is taken at the first turn). */
+  const releaseWake = () => { const w = wake.current; wake.current = null; void w?.release().catch(() => {}); };
   /** The listening side presses its button again: end the utterance now. */
   const finishListening = () => cap.current?.stop('manual');
   // "통역 중단": stop listening, cancel the running turn (generation, checks, playback via the signal) and silence any
@@ -128,6 +135,7 @@ export function useInterpreter() {
     langA, langB, hangoverMs, asr, mt, mtPivot, asrReady, mtReady, ttsLoaded, ready,
     voiceAB, setVoiceAB, voiceBA, setVoiceBA, voiceOptions,
     phase, side, turns, setTurns, current, retrySide, err, level,
-    turn, finishListening, stopAll,
+    turn, finishListening, stopAll, releaseWake,
   };
 }
+export type Interpreter = ReturnType<typeof useInterpreter>;

@@ -112,6 +112,7 @@ table.diag td, table.diag th { border: 1px solid #ccc; padding: 3px 5px; vertica
   gap: clamp(1px, .49cqh, 4px); font: 13px/1.2 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
 .f2f-tool .f2f-ico { width: clamp(20px, 3.16cqh, 26px); height: clamp(20px, 3.16cqh, 26px); }
 .f2f-tool.stop { background: var(--terra); border-style: solid; border-color: rgba(241, 231, 211, .7); }
+.f2f-tool.update { background: #9a6700; border-style: solid; }
 .f2f-err { position: absolute; left: 12px; right: 12px; bottom: calc(clamp(60px, 10.2cqh, 84px) + 28px); padding: 8px 10px; border-radius: 8px;
   background: #fbeee9; color: #8a2b14; font-size: 12px; max-height: 30%; overflow: auto; white-space: pre-wrap; }
 .f2f-sheet-bg { position: absolute; inset: 0; background: rgba(43, 42, 36, .35); display: flex; align-items: flex-end; }

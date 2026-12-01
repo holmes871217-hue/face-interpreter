@@ -392,7 +392,9 @@ export const MAX_CER = 0.4;
  * it is truncated, runaway or silent, then play the first good take. Costs latency (no streaming) but the
  * listener never hears a broken take. Workaround for unstable generation on some phone GPUs.
  */
-type VerifiedOptions = { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier };
+type VerifiedOptions = { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier;
+  /** Called right before the chosen take starts playing (after generation and checks), e.g. to show "playing". */
+  onPlayStart?: () => void };
 
 /** Counts as ordinary synthesis for its whole run (attempts and the checks between them), so the diagnostic cannot
  *  switch its trace on between two attempts. */
@@ -429,7 +431,7 @@ async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef,
     }
     if (!prob) {
       const readyMs = performance.now() - t0;
-      if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE, opts.signal);
+      if (opts.play !== false && r.pcm) { if (!opts.signal?.aborted) opts.onPlayStart?.(); await playPcm(r.pcm, SAMPLE_RATE, opts.signal); }
       return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
         heard: heard?.text, heardCer: heard?.cer, checkMs };
     }
@@ -438,7 +440,7 @@ async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef,
   }
   const pick = best ?? { r: last! };
   const readyMs = performance.now() - t0;
-  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE, opts.signal);
+  if (opts.play !== false && pick.r.pcm) { if (!opts.signal?.aborted) opts.onPlayStart?.(); await playPcm(pick.r.pcm, SAMPLE_RATE, opts.signal); }
   return { ...pick.r, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
     heard: pick.heard?.text, heardCer: pick.heard?.cer, checkMs };
 }
