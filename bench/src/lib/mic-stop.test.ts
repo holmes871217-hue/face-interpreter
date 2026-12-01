@@ -6,7 +6,7 @@
 // No real microphone, no user data.
 import { beforeEach, describe, expect, it } from 'vitest';
 
-interface FakeTrack { stopped: boolean; stop(): void }
+interface FakeTrack { stopped: boolean; stops: number; stop(): void }
 const graph = { sources: 0, nodes: 0, connects: 0, disconnects: 0 };
 let lastNode: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; close(): void } } | null = null;
 
@@ -49,7 +49,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
       calls++;
       return new Promise((res, rej) => {
         pending.push({
-          grant: () => { const t: FakeTrack = { stopped: false, stop() { t.stopped = true; } }; res({ getTracks: () => [t] }); return [t]; },
+          grant: () => { const t: FakeTrack = { stopped: false, stops: 0, stop() { t.stopped = true; t.stops++; } }; res({ getTracks: () => [t] }); return [t]; },
           deny: () => rej(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })),
         });
       });
@@ -272,5 +272,61 @@ describe('interpreting turn (runTurn) stopped while the permission prompt is ope
     expect(t.st.asr + t.st.mt + t.st.tts).toBe(0);
     expect(t.st.errors).toEqual(['중단됨']);
     expect(unhandled).toBe(0);
+  });
+});
+
+describe('permission granted and stop pressed at almost the same moment (a0a6540 review)', () => {
+  // GPT review on a0a6540: grant, then 3 microtask turns, then stop('abort') gave stoppedBy 'abort' with a graph built
+  // and the track never stopped. Sweep the stop across every microtask boundary after the grant, so whichever step the
+  // stop lands on, the stream is closed exactly once and nothing stays connected.
+  it.each(Array.from({ length: 13 }, (_, n) => n))('stop %i microtask turns after the grant: the track is stopped exactly once, no live graph', async n => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant();
+    for (let i = 0; i < n; i++) await Promise.resolve();
+    cap.stop('abort');
+    const r = await settle(p);
+    await tick();
+    expect(r.stoppedBy).toBe('abort');
+    expect(tracks[0].stops).toBe(1);
+    // Either the graph was never built, or it was built before the stop and the stop took it down again.
+    if (graph.sources > 0) expect(graph.disconnects).toBeGreaterThan(0);
+    expect(unhandled).toBe(0);
+  });
+
+  it('the exact case from the review (3 turns): no graph, the track stopped once', async () => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    cap.stop('abort');
+    const r = await settle(p);
+    expect(r.stoppedBy).toBe('abort');
+    expect(tracks[0].stops).toBe(1);
+    expect(graph.sources + graph.nodes).toBe(0);
+  });
+
+  it('after such a stop, the next normal turn records with its own track', async () => {
+    const first = new MicCapture(opts);
+    const p1 = first.start();
+    await tick();
+    const old = pending[0].grant();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    first.stop('abort');
+    await settle(p1);
+    const cap = new MicCapture(opts);
+    const p2 = cap.start();
+    await tick();
+    const tracks = pending[1].grant();
+    await tick();
+    expect(graph.sources).toBe(1);
+    lastNode!.port.onmessage!({ data: new Float32Array(1600).fill(0.05) });
+    cap.stop('manual');
+    const r = await settle(p2);
+    expect(r.pcm.length).toBe(1600);
+    expect(tracks[0].stops).toBe(1);
+    expect(old[0].stops).toBe(1);
   });
 });

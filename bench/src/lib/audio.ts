@@ -73,9 +73,10 @@ export class MicCapture {
     if (this.done) return result;                       // stopped before it started: no permission prompt at all
     try {
       const c = await this.untilStopped(audioContext());
-      if (!c) return result;
+      // Each check is repeated here: a stop can still come between untilStopped() deciding and this line resuming.
+      if (!c || this.done) return result;
       const ctx = c.v;
-      if (!(await this.untilStopped(loadCaptureWorklet(ctx)))) return result;
+      if (!(await this.untilStopped(loadCaptureWorklet(ctx))) || this.done) return result;
       const s = await this.untilStopped(
         navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -84,6 +85,12 @@ export class MicCapture {
         late => late.getTracks().forEach(t => t.stop()),
       );
       if (!s) return result;
+      if (this.done) {
+        // Stopped while the granted stream was on its way back here: close it (exactly once) and connect nothing.
+        s.v.getTracks().forEach(t => t.stop());
+        return result;
+      }
+      // From here to the end the graph is built synchronously, so a later stop() finds this.stream and closes it.
       this.stream = s.v;
       this.sr = ctx.sampleRate;
       this.src = ctx.createMediaStreamSource(this.stream);
