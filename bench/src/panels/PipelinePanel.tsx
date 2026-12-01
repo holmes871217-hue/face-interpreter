@@ -15,7 +15,7 @@ export function PipelinePanel({ it }: { it: Interpreter }) {
 
   return (
     <>
-      <Section title="통합 통역 테스트 (교대 발화)" note="ASR·번역·TTS 탭에서 각 모델을 먼저 로드하세요. 이 화면의 측정값이 Phase 0 지연 시간 기록입니다.">
+      <Section title="통합 통역 테스트 (교대 발화)" note="ASR·번역·TTS 탭에서 각 모델을 먼저 로드하세요. 이 화면의 측정값이 Phase 0 지연 시간 기록입니다. 기록에는 시간·상태만 저장되고, 말한 내용과 번역문은 저장되지 않습니다(화면에만 잠시 보임).">
         <div className="row">
           A <select value={langA} onChange={e => setState({ langA: e.target.value as Lang })} disabled={busy}>{LANGS.map(l => <option key={l} value={l}>{LANG_LABEL[l]}</option>)}</select>
           <button className="chip" disabled={busy} onClick={() => setState({ langA: langB, langB: langA })}>⇄</button>

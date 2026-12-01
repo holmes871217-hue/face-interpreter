@@ -2,7 +2,7 @@
  *  for the partner (B), the bottom half is the owner's (A). Each half has its own talk button in its own language;
  *  the middle strip holds voice, camera and settings buttons (and 중단 while a turn is running).
  *  Uses the app's single interpreting session (shared with the 통합 통역 tab). `demo` shows a fixed example state.
- *  Real conversations here are not saved as text (only timings), see useInterpreter `saveText`. */
+ *  Conversations are not saved as text (only timings and status), see useInterpreter `turn`. */
 import { useEffect, useState } from 'react';
 import { LANG_LABEL, LANGS, type Lang } from '../data/languages';
 import { F2F_DEMO, sideView, T, type F2FState, type Side, type SideView } from '../lib/f2f';
@@ -67,7 +67,7 @@ export function FaceToFacePanel({ it, onExit, demo, onUpdate }: {
   const talk = (s: Side, v: SideView) => () => {
     if (demoState) return;
     if (v.btn === 'live') it.finishListening();
-    else if (v.btn === 'on') void it.turn(s, { saveText: false });
+    else if (v.btn === 'on') void it.turn(s);
   };
   const showErr = !demoState && it.err && !it.err.includes(NO_SPEECH) ? it.err : null;
 

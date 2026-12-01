@@ -55,11 +55,11 @@ export function useInterpreter() {
     try { if ('wakeLock' in navigator && !wake.current) wake.current = await navigator.wakeLock.request('screen'); } catch { /* denied */ }
   };
 
-  /** Starts a turn for side `s`. `saveText: false` (the 마주보기 screen, real conversations) keeps the recognised text and
-   *  the translation out of the saved measurement record, so the 결과 export carries timings only (AGENTS.md 5장). */
-  const turn = async (s: Side, opts: { saveText?: boolean } = {}) => {
+  /** Starts a turn for side `s`. The saved measurement record never holds the recognised text or the translation
+   *  (both tabs can carry real conversations), so the 결과 export carries timings and status only (AGENTS.md 5장).
+   *  The text stays on screen for this session only. */
+  const turn = async (s: Side) => {
     if (phase !== 'idle') return;
-    const saveText = opts.saveText !== false;
     setErr(null); setSide(s); setRetrySide(null); void keepAwake();
     const src = s === 'A' ? langA : langB, tgt = s === 'A' ? langB : langA;
     const vsel = s === 'A' ? voiceAB : voiceBA;
@@ -115,8 +115,7 @@ export function useInterpreter() {
         await new Promise(res => setTimeout(res, 300));
         row.net = entriesSince(seq).filter(x => !x.sameOrigin).length;
         upsert(row);
-        const saved = saveText ? row : textFreeRecord(row);
-        await record('pipeline', { ...saved, asr: asr.id, mt: mt.id, pivot: mtPivot });
+        await record('pipeline', { ...textFreeRecord(row), asr: asr.id, mt: mt.id, pivot: mtPivot });
       },
     });
     setSide(null); setCurrentId(null); if (abort.current === ac) abort.current = null;

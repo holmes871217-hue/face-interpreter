@@ -106,7 +106,7 @@ export const F2F_DEMO: Record<string, F2FState> = (() => {
   };
 })();
 
-/** A measurement record without the conversation text (for turns from the 마주보기 screen, i.e. real use): timings and
+/** A measurement record without the conversation text (every interpreting turn, 통합 통역 and 마주보기): timings and
  *  status stay, the recognised text and the translation are blanked (AGENTS.md 5장: no real text in result exports). */
 export function textFreeRecord<R extends { source: string; translation: string }>(row: R): R & { textSaved: false } {
   return { ...row, source: '', translation: '', textSaved: false };
