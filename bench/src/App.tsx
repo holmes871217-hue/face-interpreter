@@ -4,6 +4,7 @@ import { installGlobalErrorCapture } from './lib/report';
 import { ReportBar } from './ReportBar';
 import { AsrPanel } from './panels/AsrPanel';
 import { DevicePanel } from './panels/DevicePanel';
+import { FaceToFacePanel } from './panels/FaceToFacePanel';
 import { MtPanel } from './panels/MtPanel';
 import { NetworkPanel } from './panels/NetworkPanel';
 import { PipelinePanel } from './panels/PipelinePanel';
@@ -12,7 +13,7 @@ import { TtsPanel } from './panels/TtsPanel';
 import { useStore } from './store';
 
 const TABS = [
-  ['device', '기기'], ['asr', '음성인식'], ['mt', '번역'], ['tts', '합성·음성'], ['pipe', '통합 통역'], ['net', '네트워크'], ['results', '결과'],
+  ['device', '기기'], ['asr', '음성인식'], ['mt', '번역'], ['tts', '합성·음성'], ['f2f', '마주보기'], ['pipe', '통합 통역'], ['net', '네트워크'], ['results', '결과'],
 ] as const;
 type Tab = typeof TABS[number][0];
 
@@ -33,7 +34,10 @@ function useUpdateCheck() {
 
 export function App() {
   const latest = useUpdateCheck();
+  // ?f2f=<state> opens the 마주보기 screen with a fixed example state (for checking the layout; example text only).
+  const [demo] = useState(() => new URLSearchParams(location.search).get('f2f'));
   const [tab, setTab] = useState<Tab>(() => {
+    if (demo) return 'f2f';
     try { return (localStorage.getItem('tab') as Tab) || 'device'; } catch { return 'device'; }
   });
   const [sw, setSw] = useState('확인 중');
@@ -71,6 +75,7 @@ export function App() {
         <div hidden={tab !== 'asr'}><AsrPanel /></div>
         <div hidden={tab !== 'mt'}><MtPanel /></div>
         <div hidden={tab !== 'tts'}><TtsPanel /></div>
+        <div hidden={tab !== 'f2f'}>{tab === 'f2f' && <FaceToFacePanel demo={demo} onExit={() => setTab('device')} />}</div>
         <div hidden={tab !== 'pipe'}><PipelinePanel /></div>
         <div hidden={tab !== 'net'}><NetworkPanel swState={sw} /></div>
         <div hidden={tab !== 'results'}><ResultsPanel /></div>

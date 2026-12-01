@@ -1,0 +1,260 @@
+[
+ {
+  "vp": "320×560",
+  "state": "idle",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-idle.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-listen",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-a-listen.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-translate",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-a-translate.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "a-play",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-a-play.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-listen",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-b-listen.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-play",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-b-play.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "b-retry",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-b-retry.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "not-ready",
+  "issues": [],
+  "talk": [
+   60,
+   60
+  ],
+  "shot": "320x560-not-ready.png"
+ },
+ {
+  "vp": "320×560",
+  "state": "(전체)",
+  "pageErrors": [],
+  "foreignRequests": []
+ },
+ {
+  "vp": "360×640",
+  "state": "idle",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-idle.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-listen",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-a-listen.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-translate",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-a-translate.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "a-play",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-a-play.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-listen",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-b-listen.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-play",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-b-play.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "b-retry",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-b-retry.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "not-ready",
+  "issues": [],
+  "talk": [
+   65,
+   65
+  ],
+  "shot": "360x640-not-ready.png"
+ },
+ {
+  "vp": "360×640",
+  "state": "(전체)",
+  "pageErrors": [],
+  "foreignRequests": []
+ },
+ {
+  "vp": "384×824",
+  "state": "idle",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-idle.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-listen",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-a-listen.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-translate",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-a-translate.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "a-play",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-a-play.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-listen",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-b-listen.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-play",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-b-play.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "b-retry",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-b-retry.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "not-ready",
+  "issues": [],
+  "talk": [
+   84,
+   84
+  ],
+  "shot": "384x824-not-ready.png"
+ },
+ {
+  "vp": "384×824",
+  "state": "(전체)",
+  "pageErrors": [],
+  "foreignRequests": []
+ }
+]
