@@ -10,6 +10,28 @@ interface FakeTrack { stopped: boolean; stops: number; stop(): void }
 const graph = { sources: 0, nodes: 0, connects: 0, disconnects: 0 };
 let lastNode: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; close(): void } } | null = null;
 
+/** Live connections of the fake graph (every connect adds one, a node's disconnect() removes all of its outgoing
+ *  ones), open worklet ports and created nodes, so a test can check that a capture leaves nothing connected. */
+const live = new Set<{ from: unknown; to: unknown }>();
+const created: { kind: 'source' | 'worklet' | 'gain'; disconnects: number }[] = [];
+let openPorts = 0;
+/** One-shot failure injected into graph building after the permission was granted. */
+let failAt: null | 'source-connect' | 'gain' | 'worklet-connect' | 'gain-to-destination' = null;
+const fail = (where: typeof failAt) => {
+  if (failAt !== where) return;
+  failAt = null;
+  throw Object.assign(new Error(`${where} failed`), { name: 'InvalidStateError' });
+};
+function fakeNode(kind: 'source' | 'worklet' | 'gain', failWhen?: (to: unknown) => typeof failAt) {
+  const rec = { kind, disconnects: 0 };
+  created.push(rec);
+  const n = {
+    connect(to: unknown) { fail(failWhen?.(to) ?? null); graph.connects++; live.add({ from: n, to }); return to; },
+    disconnect() { graph.disconnects++; rec.disconnects++; for (const e of [...live]) if (e.from === n) live.delete(e); },
+  };
+  return n;
+}
+
 let fakeCtx: FakeAudioContext | null = null;
 /** resume() answers the test releases (only asked when the context is not running). */
 const resumes: { ok: () => void; fail: () => void }[] = [];
@@ -24,21 +46,22 @@ class FakeAudioContext {
   }
   sampleRate = 16000;
   currentTime = 0;
-  destination = {};
+  destination = { destination: true };
   audioWorklet = { addModule: async () => {} };
-  createMediaStreamSource() { graph.sources++; return { connect() { graph.connects++; }, disconnect() { graph.disconnects++; } }; }
-  createGain() { return { gain: { value: 1 }, connect(x: unknown) { graph.connects++; return x; } }; }
+  createMediaStreamSource() { graph.sources++; return fakeNode('source', () => 'source-connect'); }
+  createGain() { fail('gain'); return Object.assign(fakeNode('gain', to => (to === this.destination ? 'gain-to-destination' : null)), { gain: { value: 1 } }); }
 }
 /** When set, the next AudioWorkletNode constructor throws (initialisation failure after the permission was granted). */
 let nodeThrows = false;
 class FakeAudioWorkletNode {
-  port = { onmessage: null as ((e: { data: Float32Array }) => void) | null, close() {} };
+  port = { onmessage: null as ((e: { data: Float32Array }) => void) | null, closed: false, close() { if (!this.closed) { this.closed = true; openPorts--; } } };
+  private n = fakeNode('worklet', () => 'worklet-connect');
   constructor() {
-    if (nodeThrows) { nodeThrows = false; throw Object.assign(new Error('worklet node failed'), { name: 'InvalidStateError' }); }
-    graph.nodes++; lastNode = this;
+    if (nodeThrows) { nodeThrows = false; created.pop(); throw Object.assign(new Error('worklet node failed'), { name: 'InvalidStateError' }); }
+    graph.nodes++; lastNode = this; openPorts++;
   }
-  connect(x: unknown) { graph.connects++; return x; }
-  disconnect() { graph.disconnects++; }
+  connect(x: unknown) { return this.n.connect.call(this, x); }
+  disconnect() { this.n.disconnect.call(this); }
 }
 
 /** getUserMedia whose answers the test releases: grant() gives a stream with one fake track, deny() refuses. */
@@ -76,7 +99,7 @@ const opts = { vad: false, hangoverMs: 500, maxMs: 20000 };
 /** start() with a watchdog: a capture that never ends fails the test instead of hanging. */
 const settle = <T>(p: Promise<T>, ms = 100) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`still pending after ${ms} ms`)), ms))]);
 
-beforeEach(() => { nodeThrows = false; pending.length = 0; resumes.length = 0; unhandled = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
+beforeEach(() => { nodeThrows = false; failAt = null; live.clear(); created.length = 0; openPorts = 0; pending.length = 0; resumes.length = 0; unhandled = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
 
 describe('MicCapture stopped while the permission prompt is open', () => {
   it('late grant after stop: the turn ends with stoppedBy abort, the late track is stopped, no graph is built', async () => {
@@ -429,5 +452,89 @@ describe('MIC-TRACK-CLEANUP (PR #5 review on a0a6540): every track of a stopped 
     const r = await settle(pc);
     expect(r.pcm.length).toBe(1600);
     expect([...ta, ...tb, ...tc].map(t => t.stops)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+});
+
+describe('MIC-GRAPH-CLEANUP (PR #5 review on cc8a714): a capture leaves no connection of its graph behind', () => {
+  async function recording() {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[pending.length - 1].grant(2);
+    await tick();
+    return { cap, p, tracks };
+  }
+  const expectAllTakenDown = () => {
+    expect([...live]).toEqual([]);                          // no source→worklet, worklet→gain or gain→destination left
+    expect(openPorts).toBe(0);
+    for (const n of created) expect(n.disconnects).toBe(1); // every node this capture created, disconnected once
+  };
+
+  it('normal stop after recording: the mute gain → destination link is gone too, tracks stopped once', async () => {
+    const { cap, p, tracks } = await recording();
+    expect(created.map(n => n.kind)).toEqual(['source', 'worklet', 'gain']);
+    expect(live.size).toBe(3);                              // source→worklet→gain→destination while recording
+    lastNode!.port.onmessage!({ data: new Float32Array(1600).fill(0.05) });
+    cap.stop('manual');
+    const r = await settle(p);
+    expect(r.pcm.length).toBe(1600);
+    expectAllTakenDown();
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+  });
+
+  it('"통역 중단" while recording: everything taken down, a second stop changes nothing', async () => {
+    const { cap, p, tracks } = await recording();
+    cap.stop('abort');
+    expect((await settle(p)).stoppedBy).toBe('abort');
+    cap.stop('abort');
+    expectAllTakenDown();
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+  });
+
+  it.each(['source-connect', 'gain', 'worklet-connect', 'gain-to-destination'] as const)(
+    'initialisation fails at %s after the grant: the original error is kept, every node already made is taken down', async where => {
+      failAt = where;
+      const cap = new MicCapture(opts);
+      const p = cap.start();
+      await tick();
+      const tracks = pending[0].grant(2);
+      await expect(settle(p)).rejects.toMatchObject({ message: `${where} failed`, name: 'InvalidStateError' });
+      cap.stop('abort');                                    // a later stop closes nothing twice
+      await tick();
+      expectAllTakenDown();
+      expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+      expect(unhandled).toBe(0);
+    });
+
+  it('worklet node constructor fails: the source made before it is taken down, the original error is kept', async () => {
+    nodeThrows = true;
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant(2);
+    await expect(settle(p)).rejects.toMatchObject({ message: 'worklet node failed' });
+    expect(created.map(n => n.kind)).toEqual(['source']);
+    expectAllTakenDown();
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+  });
+
+  it('after a failed and a stopped capture, the next normal turn records and also leaves nothing connected', async () => {
+    failAt = 'gain-to-destination';
+    const a = new MicCapture(opts);
+    const pa = a.start();
+    await tick();
+    const ta = pending[0].grant(2);
+    await settle(pa).catch(() => {});
+    const b = await recording();
+    b.cap.stop('abort');
+    await settle(b.p);
+    created.length = 0;                                     // look at the next turn's own nodes only
+    const c = await recording();
+    expect(live.size).toBe(3);
+    lastNode!.port.onmessage!({ data: new Float32Array(1600).fill(0.05) });
+    c.cap.stop('manual');
+    expect((await settle(c.p)).pcm.length).toBe(1600);
+    expectAllTakenDown();
+    expect([...ta, ...b.tracks, ...c.tracks].map(t => t.stops)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 });

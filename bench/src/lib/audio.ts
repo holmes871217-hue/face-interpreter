@@ -42,6 +42,8 @@ export class MicCapture {
   private stream: MediaStream | null = null;
   private node: AudioWorkletNode | null = null;
   private src: MediaStreamAudioSourceNode | null = null;
+  /** Silent gain to the destination that keeps the graph pulling; kept so it can be disconnected too. */
+  private mute: GainNode | null = null;
   private chunks: Float32Array[] = [];
   private resolve: ((r: CaptureResult) => void) | null = null;
   private stopReason: CaptureResult['stoppedBy'] = 'manual';
@@ -97,10 +99,12 @@ export class MicCapture {
       this.node = new AudioWorkletNode(ctx, 'pcm-capture');
       this.node.port.onmessage = e => this.onFrame(e.data as Float32Array);
       this.src.connect(this.node);
-      // Keep the graph pulling without sending the mic to the speaker.
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      this.node.connect(mute).connect(ctx.destination);
+      // Keep the graph pulling without sending the mic to the speaker. Every node is stored as soon as it exists, so
+      // release() can take down whatever was built even if a later step here throws.
+      this.mute = ctx.createGain();
+      this.mute.gain.value = 0;
+      this.node.connect(this.mute);
+      this.mute.connect(ctx.destination);
       return result;
     } catch (e) {
       const stoppedAlready = this.done;
@@ -114,14 +118,16 @@ export class MicCapture {
     }
   }
 
-  /** Closes this capture's microphone and takes down its graph. Safe to call more than once: each track is stopped once. */
+  /** Closes this capture's microphone and takes down every node it created (source → worklet → mute gain →
+   *  destination). Safe to call more than once: each track is stopped once and each node disconnected once. */
   private release() {
-    const stream = this.stream, src = this.src, node = this.node;
-    this.stream = null; this.src = null; this.node = null;
+    const stream = this.stream, src = this.src, node = this.node, mute = this.mute;
+    this.stream = null; this.src = null; this.node = null; this.mute = null;
     stream?.getTracks().forEach(t => t.stop());
     try { node?.port.close(); } catch { /* already closed */ }
     try { src?.disconnect(); } catch { /* not connected */ }
     try { node?.disconnect(); } catch { /* not connected */ }
+    try { mute?.disconnect(); } catch { /* not connected */ }
   }
 
   /** Waits for a setup step unless stop() comes first. On a stop it returns null at once and leaves the step to finish
