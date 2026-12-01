@@ -20,7 +20,16 @@ export interface CaptureOptions {
 }
 
 let sharedCtx: AudioContext | null = null;
-let workletLoaded = false;
+let workletLoading: Promise<void> | null = null;
+
+/** Loads the capture worklet once; captures that start while it is loading share the same load. */
+function loadCaptureWorklet(ctx: AudioContext): Promise<void> {
+  if (!workletLoading) {
+    workletLoading = ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href)
+      .catch(e => { workletLoading = null; throw e; });
+  }
+  return workletLoading;
+}
 
 /** One AudioContext for capture and playback; must be created/resumed from a user gesture (iOS). */
 export async function audioContext(): Promise<AudioContext> {
@@ -33,6 +42,8 @@ export class MicCapture {
   private stream: MediaStream | null = null;
   private node: AudioWorkletNode | null = null;
   private src: MediaStreamAudioSourceNode | null = null;
+  /** Silent gain to the destination that keeps the graph pulling; kept so it can be disconnected too. */
+  private mute: GainNode | null = null;
   private chunks: Float32Array[] = [];
   private resolve: ((r: CaptureResult) => void) | null = null;
   private stopReason: CaptureResult['stoppedBy'] = 'manual';
@@ -43,28 +54,90 @@ export class MicCapture {
   private framesSeen = 0;
   private samples = 0;
   private done = false;
+  /** The result, kept once finished, so a stop that comes before start() has a promise to resolve still ends the turn. */
+  private final: CaptureResult | null = null;
 
-  constructor(private opts: CaptureOptions) {}
+  /** Resolves when the capture finishes for any reason; start() races its setup steps against it. */
+  private readonly stopped: Promise<void>;
+  private signalStopped!: () => void;
 
+  constructor(private opts: CaptureOptions) {
+    this.stopped = new Promise<void>(r => { this.signalStopped = r; });
+  }
+
+  /** Opens the microphone and resolves with the recording when capture ends (VAD, stop(), max length).
+   *  stop() may come at any time, also while the audio context, the worklet load or the permission prompt is still
+   *  pending: start() then returns at once (it does not wait for those steps), the turn ends with stoppedBy = the stop
+   *  reason, a microphone granted later is closed at once and never connected, and a step that fails after the stop
+   *  (permission refused, resume failed) is not reported as an error. Each capture only ever closes its own tracks. */
   async start(): Promise<Promise<CaptureResult>> {
-    const ctx = await audioContext();
-    if (!workletLoaded) {
-      await ctx.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', document.baseURI).href);
-      workletLoaded = true;
+    const result = new Promise<CaptureResult>(r => { this.resolve = r; if (this.final) r(this.final); });
+    if (this.done) return result;                       // stopped before it started: no permission prompt at all
+    try {
+      const c = await this.untilStopped(audioContext());
+      // Each check is repeated here: a stop can still come between untilStopped() deciding and this line resuming.
+      if (!c || this.done) return result;
+      const ctx = c.v;
+      if (!(await this.untilStopped(loadCaptureWorklet(ctx))) || this.done) return result;
+      const s = await this.untilStopped(
+        navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        }),
+        // Granted after the stop: close this turn's microphone at once and do not connect anything.
+        late => late.getTracks().forEach(t => t.stop()),
+      );
+      if (!s) return result;
+      if (this.done) {
+        // Stopped while the granted stream was on its way back here: close it (exactly once) and connect nothing.
+        s.v.getTracks().forEach(t => t.stop());
+        return result;
+      }
+      // From here to the end the graph is built synchronously, so a later stop() finds this.stream and closes it.
+      this.stream = s.v;
+      this.sr = ctx.sampleRate;
+      this.src = ctx.createMediaStreamSource(this.stream);
+      this.node = new AudioWorkletNode(ctx, 'pcm-capture');
+      this.node.port.onmessage = e => this.onFrame(e.data as Float32Array);
+      this.src.connect(this.node);
+      // Keep the graph pulling without sending the mic to the speaker. Every node is stored as soon as it exists, so
+      // release() can take down whatever was built even if a later step here throws.
+      this.mute = ctx.createGain();
+      this.mute.gain.value = 0;
+      this.node.connect(this.mute);
+      this.mute.connect(ctx.destination);
+      return result;
+    } catch (e) {
+      const stoppedAlready = this.done;
+      this.done = true;
+      this.signalStopped();
+      // Setup failed, possibly with the microphone already granted and the graph partly built (e.g. the worklet node
+      // could not be created): close the microphone and take down what exists, so nothing stays open.
+      this.release();
+      if (stoppedAlready) return result;               // failed after the user had already stopped: just end the turn
+      throw e;                                         // otherwise the caller still gets the original error
     }
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    this.sr = ctx.sampleRate;
-    this.src = ctx.createMediaStreamSource(this.stream);
-    this.node = new AudioWorkletNode(ctx, 'pcm-capture');
-    this.node.port.onmessage = e => this.onFrame(e.data as Float32Array);
-    this.src.connect(this.node);
-    // Keep the graph pulling without sending the mic to the speaker.
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    this.node.connect(mute).connect(ctx.destination);
-    return new Promise<CaptureResult>(r => { this.resolve = r; });
+  }
+
+  /** Closes this capture's microphone and takes down every node it created (source → worklet → mute gain →
+   *  destination). Safe to call more than once: each track is stopped once and each node disconnected once. */
+  private release() {
+    const stream = this.stream, src = this.src, node = this.node, mute = this.mute;
+    this.stream = null; this.src = null; this.node = null; this.mute = null;
+    stream?.getTracks().forEach(t => t.stop());
+    try { node?.port.close(); } catch { /* already closed */ }
+    try { src?.disconnect(); } catch { /* not connected */ }
+    try { node?.disconnect(); } catch { /* not connected */ }
+    try { mute?.disconnect(); } catch { /* not connected */ }
+  }
+
+  /** Waits for a setup step unless stop() comes first. On a stop it returns null at once and leaves the step to finish
+   *  on its own: `late` receives a value that still arrives (to release it) and a late failure is swallowed. */
+  private async untilStopped<T>(step: Promise<T>, late?: (v: T) => void): Promise<{ v: T } | null> {
+    const won = await Promise.race([step.then(v => ({ v })), this.stopped.then(() => null)]);
+    if (won && !this.done) return won;
+    if (won) late?.(won.v);                            // arrived in the same moment as the stop
+    else step.then(v => late?.(v), () => { /* failed after the stop: the turn has already ended */ });
+    return null;
   }
 
   private onFrame(buf: Float32Array) {
@@ -95,19 +168,18 @@ export class MicCapture {
   private finish(reason: CaptureResult['stoppedBy']) {
     if (this.done) return;
     this.done = true;
+    this.signalStopped();
     this.stopReason = reason;
-    this.node?.port.close();
-    this.src?.disconnect();
-    this.node?.disconnect();
-    this.stream?.getTracks().forEach(t => t.stop());
+    this.release();
     const pcm = concat(this.chunks);
     const durationMs = (pcm.length / this.sr) * 1000;
-    this.resolve?.({
+    this.final = {
       pcm, sampleRate: this.sr,
       speechStartMs: this.speechStart, speechEndMs: this.lastVoiced,
       endDetectMs: this.lastVoiced !== null ? durationMs - this.lastVoiced : null,
       stoppedBy: this.stopReason, durationMs,
-    });
+    };
+    this.resolve?.(this.final);
     this.chunks = [];
   }
 }
@@ -163,10 +235,22 @@ export function rmsOf(pcm: Float32Array): number {
   return Math.sqrt(s / Math.max(1, pcm.length));
 }
 
+/** Every player that may still have audio scheduled; stopAllPlayback() silences them (the "stop interpreting" button). */
+const activePlayers = new Set<StreamPlayer>();
+
+/** Error thrown when playback is cut off by a stop request. */
+export function playbackAborted(): Error {
+  const e = new Error('재생 중단됨');
+  e.name = 'AbortError';
+  return e;
+}
+
 /** Streamed float32 PCM player with a jitter buffer.
  *  Playback starts once `prebufferSec` of audio is queued (or the stream ends). If the queue runs dry mid-sentence
  *  (generation slower than playback for a moment) that is counted as an underrun and the player re-buffers
- *  instead of playing tiny fragments back to back, which is what sounds "choppy". */
+ *  instead of playing tiny fragments back to back, which is what sounds "choppy".
+ *  stop() cuts off everything scheduled, drops what is buffered and ignores later chunks, so a stopped take can never
+ *  sound again (e.g. a late chunk after "stop interpreting", or in the next session). */
 export class StreamPlayer {
   private next = 0;
   private sources: AudioBufferSourceNode[] = [];
@@ -174,14 +258,21 @@ export class StreamPlayer {
   private pendingSec = 0;
   private started = false;
   private lastEnd: Promise<void> = Promise.resolve();
+  private releaseLast: (() => void) | null = null;
+  stopped = false;
+  private ending = false;
+  /** Scheduled pieces that have not finished yet. */
+  private playing = 0;
   firstPlayAt: number | null = null;
   underruns = 0;
   gapSec = 0;
 
-  constructor(private ctx: AudioContext, private sampleRate: number, private prebufferSec = 0.4) {}
+  constructor(private ctx: AudioContext, private sampleRate: number, private prebufferSec = 0.4) {
+    activePlayers.add(this);
+  }
 
   push(chunk: Float32Array) {
-    if (!chunk.length) return;
+    if (this.stopped || !chunk.length) return;
     this.pending.push(new Float32Array(chunk));
     this.pendingSec += chunk.length / this.sampleRate;
     const queuedAhead = this.next - this.ctx.currentTime;
@@ -194,11 +285,17 @@ export class StreamPlayer {
     this.flush();
   }
 
-  /** Call when the stream is complete: plays whatever is still buffered. */
-  end() { this.flush(); }
+  /** Call when the stream is complete: plays whatever is still buffered. If nothing is left to play (an empty stream,
+   *  or the last piece finished before the end of the stream arrived), the player is released here, because no later
+   *  'ended' event will come to do it. */
+  end() {
+    this.ending = true;
+    this.flush();
+    if (this.playing === 0) this.release();
+  }
 
   private flush() {
-    if (!this.pending.length) return;
+    if (this.stopped || !this.pending.length) return;
     const n = this.pending.reduce((a, c) => a + c.length, 0);
     const pcm = new Float32Array(n);
     let o = 0;
@@ -218,19 +315,57 @@ export class StreamPlayer {
     this.next = at + buf.duration;
     this.started = true;
     this.sources.push(src);
-    this.lastEnd = new Promise(r => { src.onended = () => r(); });
+    this.playing++;
+    this.lastEnd = new Promise(r => {
+      this.releaseLast = r;
+      // leave the stop-all list only when the stream is complete and its last piece has played (an underrun mid-stream
+      // must not drop a player that will get more audio)
+      src.onended = () => { this.playing--; if (this.ending && this.playing === 0) this.release(); r(); };
+    });
   }
 
-  /** Resolves when everything pushed so far has played. */
+  /** Resolves when everything pushed so far has played (or was stopped). */
   ended(): Promise<void> { return this.lastEnd; }
 
-  stop() { for (const s of this.sources) { try { s.stop(); } catch { /* not started */ } } this.sources = []; this.pending = []; }
+  /** Cuts off all scheduled audio, drops the buffer and refuses later chunks. */
+  stop() {
+    this.stopped = true;
+    for (const s of this.sources) { try { s.stop(); } catch { /* not started */ } try { s.disconnect(); } catch { /* ok */ } }
+    this.sources = [];
+    this.pending = [];
+    this.pendingSec = 0;
+    this.release();
+    this.releaseLast?.();   // do not rely on 'ended' events for sources that were scheduled in the future
+  }
+
+  /** Forget this player (it has finished or was stopped). */
+  release() { activePlayers.delete(this); }
 }
 
-export async function playPcm(pcm: Float32Array, sampleRate: number): Promise<void> {
+/** Silences every player that may still sound (the "stop interpreting" button). Returns how many were stopped. */
+export function stopAllPlayback(): number {
+  const all = [...activePlayers];
+  for (const p of all) p.stop();
+  return all.length;
+}
+export function activePlaybackCount(): number { return activePlayers.size; }
+
+/** Plays one complete take. With `signal`: refuses to start when already aborted, and an abort during playback cuts
+ *  it off at once; both reject with an AbortError. */
+export async function playPcm(pcm: Float32Array, sampleRate: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw playbackAborted();
   const ctx = await audioContext();
+  if (signal?.aborted) throw playbackAborted();
   const p = new StreamPlayer(ctx, sampleRate, 0);
-  p.push(pcm);
-  p.end();
-  await p.ended();
+  const onAbort = () => p.stop();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    p.push(pcm);
+    p.end();
+    await p.ended();
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    p.release();
+  }
+  if (signal?.aborted || p.stopped) throw playbackAborted();
 }

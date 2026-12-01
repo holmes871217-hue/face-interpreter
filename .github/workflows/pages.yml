@@ -26,6 +26,8 @@ jobs:
           cache-dependency-path: bench/package-lock.json
       # --ignore-scripts: skip onnxruntime-node's binary download (Node-only, unused by the browser build; it timed out in CI)
       - run: npm ci --ignore-scripts
+      # unit/regression tests (diagnostic comparison and its synthesis lock); a failure stops the deploy
+      - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

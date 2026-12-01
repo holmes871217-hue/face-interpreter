@@ -1,0 +1,30 @@
+[repro] stage gpu
+[repro] stage weights
+[repro] stage companions
+[repro] stage codec 커널 시험
+[repro] stage codec 사용 gemm_h8_r2_8x8/gemm_h8_r8_8x8
+[repro] stage 예열(min)
+[repro] stage 예열: 짧은 prefill slot0
+[repro] stage 예열: 샘플링 cfg=null
+[repro] stage 예열: 코덱
+[repro] stage edit
+[repro] stage decoders
+[repro] stage 준비 완료
+[repro] engine 99s
+[repro] {"lang":"en","voice":"Savannah","attempt":1,"seed":1234,"sec":4.2,"db":-22,"capped":false,"totalS":141.9,"problem":null,"cer":0,"heard":"I'm allergic to peanuts, so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Savannah","attempt":2,"seed":9153,"sec":4.27,"db":-17,"capped":false,"totalS":146.5,"problem":null,"cer":0,"heard":"I'm allergic to peanuts so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Savannah","attempt":3,"seed":17072,"sec":3.87,"db":-23,"capped":false,"totalS":145.3,"problem":null,"cer":0,"heard":"I'm allergic to peanuts so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Savannah","attempt":4,"seed":24991,"sec":4.27,"db":-23,"capped":false,"totalS":155.3,"problem":null,"cer":0,"heard":"I'm allergic to peanuts, so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Seoyeon","attempt":1,"seed":1234,"sec":4.33,"db":-34,"capped":false,"totalS":185.1,"problem":null,"cer":0,"heard":"I'm allergic to peanuts so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Seoyeon","attempt":2,"seed":9153,"sec":3.8,"db":-28,"capped":false,"totalS":134.3,"problem":null,"cer":0.02,"heard":"I'm allergic to peanuts so I can eat food that contains them."}
+[repro] {"lang":"en","voice":"Seoyeon","attempt":3,"seed":17072,"sec":3.93,"db":-23,"capped":false,"totalS":137.6,"problem":null,"cer":0,"heard":"I'm allergic to peanuts so I can't eat food that contains them."}
+[repro] {"lang":"en","voice":"Seoyeon","attempt":4,"seed":24991,"sec":5.2,"db":-31,"capped":false,"totalS":169.6,"problem":null,"cer":0,"heard":"I'm allergic to peanuts so I can't eat food that contains them."}
+[repro] {"lang":"zh","voice":"Meilin","attempt":1,"seed":1234,"sec":3.47,"db":-18,"capped":false,"totalS":130.9,"problem":null,"cer":0.06,"heard":"我 的 花 生 过 敏 ， 所 以 不 能 吃 含 有 花 生 的 食 物"}
+[repro] {"lang":"zh","voice":"Meilin","attempt":2,"seed":9153,"sec":3.6,"db":-17,"capped":false,"totalS":132.1,"problem":null,"cer":0,"heard":"我对花生过敏，所以不能吃含有花生的食物。"}
+[repro] {"lang":"zh","voice":"Meilin","attempt":3,"seed":17072,"sec":3.53,"db":-18,"capped":false,"totalS":131.6,"problem":null,"cer":0,"heard":"我对花生过敏，所以不能吃含有花生的食物。"}
+[repro] {"lang":"zh","voice":"Meilin","attempt":4,"seed":24991,"sec":3.53,"db":-15,"capped":false,"totalS":132,"problem":null,"cer":0,"heard":"我对花生过敏，所以不能吃含有花生的食物。"}
+[repro] {"lang":"zh","voice":"Seoyeon","attempt":1,"seed":1234,"sec":4.53,"db":-26,"capped":false,"totalS":161.7,"problem":null,"cer":0.22,"heard":"谢 谢 大 家 我 对 花 生 过 敏 所 以 不 能 吃 含 有 花 生 的 食 物"}
+[repro] {"lang":"zh","voice":"Seoyeon","attempt":2,"seed":9153,"sec":4.2,"db":-21,"capped":false,"totalS":155.4,"problem":null,"cer":0,"heard":"我 对 花 生 过 敏 所 以 不 能 吃 含 有 花 生 的 食 物"}
+[repro] {"lang":"zh","voice":"Seoyeon","attempt":3,"seed":17072,"sec":3.93,"db":-39,"capped":false,"totalS":134.4,"problem":null,"cer":0.06,"heard":"我对花生过敏，所以不能吃，还有花生的食物。"}
+[repro] {"lang":"zh","voice":"Seoyeon","attempt":4,"seed":24991,"sec":4.27,"db":-25,"capped":false,"totalS":143.7,"problem":null,"cer":0,"heard":"我对花生过敏，所以不能吃含有花生的食物。"}
+DONE

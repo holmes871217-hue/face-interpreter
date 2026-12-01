@@ -1,0 +1,71 @@
+{
+ "firstDocHeaders": {
+  "coop": null,
+  "coep": null
+ },
+ "first": {
+  "isolated": false,
+  "sw": true,
+  "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co; img-src 'self' data: blob:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+ },
+ "afterReload": {
+  "isolated": true,
+  "controlled": true,
+  "swScope": "http://localhost:4173/",
+  "refs": {
+   "status": 200,
+   "type": "application/json",
+   "where": "개발 서버(SwiftShader WebGPU, Chromium 158)",
+   "engine": "ZONOS3 a50e141 + patch 0001 + 0002",
+   "cases": {
+    "en-savannah": 75,
+    "zh-meilin": 64,
+    "ko-seoyeon": 75
+   }
+  },
+  "engineJs": {
+   "status": 200,
+   "type": "text/javascript",
+   "coep": null
+  },
+  "workerJs": {
+   "status": 200,
+   "type": "text/javascript",
+   "coep": null
+  },
+  "ortWasm": {
+   "status": 200,
+   "type": "application/wasm",
+   "coep": null
+  },
+  "version": {
+   "build": "local"
+  },
+  "blockedExternal": {
+   "error": "TypeError: Failed to fetch"
+  },
+  "buttons": [
+   "📋 결과 복사",
+   "▶ 원클릭 테스트",
+   "🔬 계산 비교 진단 (고정 예제, 약 1~2분)"
+  ]
+ },
+ "diagButton": 1,
+ "errors": [
+  "console: Connecting to 'https://example.com/' violates the following Content Security Policy directive: \"connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co\". The action has been blocked.",
+  "console: Fetch API cannot load https://example.com/. Refused to connect because it violates the document's Content Security Policy."
+ ]
+}
+PASS  isolated after one reload
+PASS  page controlled by the service worker
+PASS  service worker scope is the site root
+PASS  reference file is JSON (HTTP 200, application/json)
+PASS  reference has the 3 fixed cases, each non-empty
+PASS  engine.js is JavaScript (200)
+PASS  worker.js is JavaScript (200)
+PASS  ORT WASM is WebAssembly (200)
+PASS  external request refused (CSP)
+PASS  diagnostic button present in the TTS tab
+PASS  no unexpected page errors
+RESULT: PASS (11/11)
+exit_normal=0

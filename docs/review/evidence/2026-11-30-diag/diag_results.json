@@ -1,0 +1,257 @@
+{
+ "old": {
+  "en": {
+   "status": 200,
+   "samples": 185220,
+   "sha": "c96f5f795398fb3e"
+  },
+  "zh": {
+   "status": 200,
+   "samples": 152880,
+   "sha": "d4fabbaf2afc423f"
+  }
+ },
+ "new": {
+  "off": {
+   "en": {
+    "status": 200,
+    "samples": 185220,
+    "sha": "c96f5f795398fb3e"
+   },
+   "zh": {
+    "status": 200,
+    "samples": 152880,
+    "sha": "d4fabbaf2afc423f"
+   }
+  },
+  "onSha": {
+   "en-savannah": {
+    "sha": "c96f5f795398fb3e",
+    "samples": 185220,
+    "events": 75,
+    "frames": 74,
+    "prefills": 1
+   },
+   "zh-meilin": {
+    "sha": "d4fabbaf2afc423f",
+    "samples": 152880,
+    "events": 64,
+    "frames": 63,
+    "prefills": 1
+   },
+   "ko-seoyeon": {
+    "sha": "588e1a5ee739d4dd",
+    "samples": 185220,
+    "events": 75,
+    "frames": 74,
+    "prefills": 1
+   }
+  },
+  "ref": {
+   "en-savannah": {
+    "events": 75,
+    "audioSec": 4.2
+   },
+   "zh-meilin": {
+    "events": 64,
+    "audioSec": 3.466666666666667
+   },
+   "ko-seoyeon": {
+    "events": 75,
+    "audioSec": 4.2
+   }
+  },
+  "rerun": {
+   "en-savannah": {
+    "vsRef": {
+     "same": true,
+     "stage": null,
+     "total": 75,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    },
+    "vsFirstRaw": {
+     "same": true,
+     "stage": null,
+     "total": 75,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   },
+   "zh-meilin": {
+    "vsRef": {
+     "same": true,
+     "stage": null,
+     "total": 64,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    },
+    "vsFirstRaw": {
+     "same": true,
+     "stage": null,
+     "total": 64,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   },
+   "ko-seoyeon": {
+    "vsRef": {
+     "same": true,
+     "stage": null,
+     "total": 75,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    },
+    "vsFirstRaw": {
+     "same": true,
+     "stage": null,
+     "total": 75,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   }
+  },
+  "seed": {
+   "cmp": {
+    "same": false,
+    "stage": 2,
+    "total": 76,
+    "kind": "ids",
+    "frame": 3,
+    "codebook": 2,
+    "marginA": 0.4060700000000006,
+    "marginB": 0.4060700000000006,
+    "driftStage": null,
+    "maxDrift": 0
+   },
+   "firstFrameStage": 2
+  },
+  "crafted": {
+   "ids": {
+    "expectStage": 12,
+    "expectCb": 3,
+    "got": {
+     "same": false,
+     "stage": 12,
+     "total": 75,
+     "kind": "ids",
+     "frame": 13,
+     "codebook": 3,
+     "marginA": 2.160492,
+     "marginB": 2.160492,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   },
+   "prefill": {
+    "expectStage": 1,
+    "got": {
+     "same": false,
+     "stage": 1,
+     "total": 75,
+     "kind": "prefill",
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   },
+   "length": {
+    "expectStage": 75,
+    "got": {
+     "same": false,
+     "stage": 75,
+     "total": 75,
+     "kind": "length",
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   },
+   "drift": {
+    "expectSame": true,
+    "expectDriftStage": 7,
+    "got": {
+     "same": true,
+     "stage": null,
+     "total": 75,
+     "kind": null,
+     "frame": null,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": 7,
+     "maxDrift": 0.5000000000000004
+    }
+   },
+   "probe": {
+    "expectStage": 3,
+    "got": {
+     "same": false,
+     "stage": 3,
+     "total": 75,
+     "kind": "probe",
+     "frame": 4,
+     "codebook": null,
+     "marginA": null,
+     "marginB": null,
+     "driftStage": null,
+     "maxDrift": 0
+    }
+   }
+  }
+ },
+ "verdicts": {
+  "off_equals_old_en": true,
+  "off_equals_old_zh": true,
+  "on_equals_off_en": true,
+  "on_equals_off_zh": true,
+  "rerun_same_en-savannah": true,
+  "rerun_raw_same_en-savannah": true,
+  "rerun_same_zh-meilin": true,
+  "rerun_raw_same_zh-meilin": true,
+  "rerun_same_ko-seoyeon": true,
+  "rerun_raw_same_ko-seoyeon": true,
+  "seed_detected": true,
+  "crafted_ids": true,
+  "crafted_prefill": true,
+  "crafted_length": true,
+  "crafted_drift": true,
+  "crafted_probe": true
+ }
+}

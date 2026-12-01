@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>통역 UI 시안 비교</title>
+<!-- 시안 전용 정적 페이지. 외부 폰트·스크립트·이미지 없음. 모든 글은 예시(합성) 데이터. -->
+<style>
+:root {
+  --bg: #eef0f3; --ink: #15181d; --muted: #5d6470; --line: #d5d9df; --card: #fff;
+  --a: #1f5fbf; --a-soft: #e3ecfa; --b: #b8560f; --b-soft: #fbeadc;
+  --ok: #1d7a46; --warn: #9a6a00; --bad: #b42318; --dark: #101317;
+  --real: #1d7a46; --demo: #7a7f88;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
+header.page { padding: 16px; max-width: 1180px; margin: 0 auto; }
+header.page h1 { font-size: 20px; margin: 0 0 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
+table.facts { border-collapse: collapse; margin: 10px 0 0; font-size: 12.5px; background: var(--card); }
+table.facts td, table.facts th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.row-title { max-width: 1180px; margin: 22px auto 8px; padding: 0 16px; font-weight: 700; font-size: 15px; }
+.grid { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; padding: 0 16px; }
+.cell { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.cell > .cap { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+
+/* phone */
+.phone { width: 360px; height: 760px; background: var(--card); border-radius: 26px; overflow: hidden; position: relative;
+  box-shadow: 0 0 0 8px #22262c, 0 8px 24px rgba(0,0,0,.18); display: flex; flex-direction: column; }
+.ribbon { background: repeating-linear-gradient(-45deg, #fff4c4, #fff4c4 8px, #ffeaa0 8px, #ffeaa0 16px); color: #5a4300;
+  font-size: 11px; font-weight: 700; text-align: center; padding: 3px 0; flex: none; }
+.top { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.top .name { font-weight: 800; font-size: 15px; margin-right: auto; }
+.badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.local { color: var(--ok); border-color: #a9d6bb; background: #ecf7f0; }
+.badge.off { color: #fff; background: #3b4250; border-color: #3b4250; }
+.badge.warn { color: var(--warn); border-color: #e6cf8f; background: #fff8e5; }
+.badge.bad { color: var(--bad); border-color: #f0b7b2; background: #fdeceb; }
+.icon-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 16px; display: grid; place-items: center; }
+.body { flex: 1; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.nav { display: flex; border-top: 1px solid var(--line); flex: none; background: #fff; }
+.nav div { flex: 1; text-align: center; padding: 8px 0 10px; font-size: 12px; color: var(--muted); min-height: 52px; }
+.nav div b { display: block; font-size: 18px; line-height: 1.2; }
+.nav div.on { color: var(--ink); font-weight: 700; box-shadow: inset 0 3px 0 var(--ink); }
+
+/* reality tags */
+.tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; vertical-align: middle; margin-left: 4px; line-height: 16px; white-space: nowrap; }
+.tag.real { color: var(--real); border: 1px solid var(--real); background: #fff; }
+.tag.demo { color: var(--demo); border: 1px dashed var(--demo); background: #fff; }
+
+/* conversation */
+.langs { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex: none; }
+.lang { flex: 1; border-radius: 12px; padding: 8px 10px; font-weight: 700; min-height: 48px; display: flex; align-items: center; gap: 6px; }
+.lang.a { background: var(--a-soft); color: var(--a); }
+.lang.b { background: var(--b-soft); color: var(--b); justify-content: flex-end; }
+.swap { width: 44px; height: 48px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font-size: 18px; flex: none; }
+.log { flex: 1; overflow: hidden; padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; }
+.msg { border-radius: 14px; padding: 8px 10px; max-width: 86%; }
+.msg.a { background: var(--a-soft); border-left: 4px solid var(--a); align-self: flex-start; }
+.msg.b { background: var(--b-soft); border-right: 4px solid var(--b); align-self: flex-end; text-align: right; }
+.msg .who { font-size: 11px; font-weight: 800; }
+.msg.a .who { color: var(--a); } .msg.b .who { color: var(--b); }
+.msg .src { font-size: 12.5px; color: var(--muted); }
+.msg .dst { font-size: 15px; font-weight: 600; }
+.msg .play { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.msg .play.now { color: var(--ok); font-weight: 700; }
+.state { margin: 0 12px; padding: 6px 10px; border-radius: 10px; background: #f3f4f6; font-size: 12.5px; flex: none; display: flex; gap: 6px; align-items: center; }
+.state.live { background: #ecf7f0; color: var(--ok); font-weight: 700; }
+.voicepick { display: flex; gap: 6px; align-items: center; padding: 6px 12px; font-size: 12.5px; flex: none; }
+.chip { white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; background: #fff; min-height: 32px; display: inline-flex; align-items: center; }
+.chip.on { border-color: var(--ink); font-weight: 700; }
+.talk { display: flex; gap: 10px; padding: 8px 12px 12px; flex: none; }
+.big { flex: 1; height: 112px; border-radius: 20px; border: 0; color: #fff; font-weight: 800; font-size: 17px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.big small { font-weight: 600; font-size: 12px; opacity: .9; }
+.big.a { background: var(--a); } .big.b { background: var(--b); }
+.big.idle { opacity: .45; }
+.big.live { box-shadow: 0 0 0 4px #fff, 0 0 0 7px currentColor; }
+
+/* face-to-face */
+.half { flex: 1; display: flex; flex-direction: column; padding: 10px 12px; gap: 8px; }
+.half.flip { transform: rotate(180deg); background: #fffaf5; }
+.half .line { font-size: 19px; font-weight: 700; flex: 1; display: flex; align-items: center; }
+.half .sub { font-size: 12px; color: var(--muted); }
+.strip { flex: none; background: #f3f4f6; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.strip .mini { display: flex; gap: 6px; align-items: center; padding: 5px 10px; font-size: 11.5px; }
+
+/* camera */
+.viewfinder { flex: 1; position: relative; background: linear-gradient(160deg, #3c4652, #1d2228 70%); overflow: hidden; }
+.sign { position: absolute; background: #f6efe2; color: #2a2118; border-radius: 6px; padding: 6px 10px; font-weight: 800; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.overlay { position: absolute; inset: -3px; background: #fff; color: var(--ink); border: 2px solid #19a35b; border-radius: 7px; font-weight: 800; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.orig { position: absolute; left: 0; top: -19px; font-size: 10.5px; font-weight: 600; color: #e8ebef; white-space: nowrap; }
+.camhint { position: absolute; left: 10px; right: 10px; bottom: 10px; color: #fff; font-size: 12px; background: rgba(0,0,0,.55); border-radius: 10px; padding: 6px 8px; }
+.sheet { background: #fff; border-radius: 18px 18px 0 0; margin-top: -18px; position: relative; flex: none; box-shadow: 0 -4px 14px rgba(0,0,0,.15); }
+.grab { width: 40px; height: 4px; border-radius: 2px; background: #c8ccd2; margin: 6px auto 2px; }
+
+/* generic cards */
+.pad { padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.card { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: #fff; }
+.card h3 { margin: 0 0 4px; font-size: 14.5px; }
+.card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.btn { display: block; width: 100%; min-height: 48px; border-radius: 12px; border: 1px solid var(--ink); background: var(--ink); color: #fff; font-weight: 700; font-size: 14px; margin-top: 8px; }
+.btn.ghost { background: #fff; color: var(--ink); }
+.btn.danger { background: var(--bad); border-color: var(--bad); }
+.btn.dis { background: #c9cdd3; border-color: #c9cdd3; color: #fff; }
+.bar { height: 10px; border-radius: 5px; background: #e5e7eb; overflow: hidden; margin: 6px 0 2px; }
+.bar i { display: block; height: 100%; background: var(--a); }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin-top: 6px; }
+.check .box { width: 22px; height: 22px; border: 2px solid var(--ink); border-radius: 5px; flex: none; }
+.field { border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 13px; color: var(--muted); min-height: 44px; }
+.scrim { position: absolute; inset: 0; background: rgba(16,19,23,.55); display: flex; align-items: flex-end; }
+.modal { background: #fff; width: 100%; border-radius: 18px 18px 0 0; padding: 14px; }
+.modal h3 { margin: 0 0 6px; font-size: 16px; }
+.modal p { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.wave { display: inline-flex; gap: 2px; align-items: center; height: 14px; }
+.wave i { width: 3px; background: currentColor; border-radius: 2px; }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>대면 통역 앱 · 모바일 UI 시안 3개 (초안)</h1>
+  <div class="legend">
+    <span>모든 화면의 글과 수치는 <b>예시(합성) 데이터</b>입니다. 실제 사용자 목소리·사진·대화는 없습니다.</span>
+    <span><span class="tag real">실제</span> = 지금 벤치 앱에 기능이 있음(품질은 아래 표)</span>
+    <span><span class="tag demo">시연</span> = 화면만 있음, 기능 없음</span>
+  </div>
+  <table class="facts">
+    <tr><th>기능</th><th>벤치 앱(main 6767839)</th><th>갤럭시 S22 울트라 확인</th></tr>
+    <tr><td>번역 음성 합성(ZONOS3-Mini)</td><td>있음</td><td>한·일 안정, 영·중 불안정</td></tr>
+    <tr><td>음성 인식·번역·A/B 통합 통역</td><td>있음(측정용 화면)</td><td>측정 안 함</td></tr>
+    <tr><td>내 목소리·상대 목소리 등록(동의 체크, 임베딩만 저장), 프로필 삭제</td><td>있음</td><td>합성 품질 측정 안 함</td></tr>
+    <tr><td>대화 기록 삭제, 기기 데이터 전체 삭제</td><td>있음</td><td>측정 안 함</td></tr>
+    <tr><td>외부 전송 차단·기록, 모델 저장 후 오프라인</td><td>있음</td><td>개발 서버에서만 확인</td></tr>
+    <tr><td>카메라 원문 위치 번역, 마주보기 회전 화면, 이 시안들의 화면 구성 자체</td><td><b>없음</b></td><td>—</td></tr>
+  </table>
+</header>
+<main id="app"></main>
+<script>
+const R = t => `<span class="tag real">실제${t ? ' · ' + t : ''}</span>`;
+const D = t => `<span class="tag demo">시연${t ? ' · ' + t : ''}</span>`;
+const CONCEPTS = {
+  a: { name: '1. 대화 우선형', tabs: ['chat', 'cam', 'voice'] },
+  b: { name: '2. 마주보기형', tabs: ['chat', 'cam', 'voice'] },
+  c: { name: '3. 카메라 우선형', tabs: ['cam', 'chat', 'voice'] },
+};
+const TAB = { chat: ['💬', '대화'], cam: ['📷', '카메라'], voice: ['🎙️', '내 목소리'] };
+const SCREENS = [
+  ['ready', '① 첫 실행 · 모델 준비 중'],
+  ['chat', '② 대화 · 대기 (오프라인)'],
+  ['talk', '③ 대화 · A가 말함 → B에게 재생 중'],
+  ['camperm', '④ 카메라 · 권한 요청 / 거부됨'],
+  ['cam', '⑤ 카메라 · 원문 위치 번역'],
+  ['voice', '⑥ 내 목소리 · 상대 목소리 동의'],
+  ['delete', '⑦ 삭제 확인'],
+];
+const EX = {
+  a1: ['이 근처에 약국이 있나요?', 'この近くに薬局はありますか？'],
+  b1: ['はい、駅の前にあります。', '네, 역 앞에 있어요.'],
+  a2: ['몇 시까지 하나요?', '何時まで開いていますか？'],
+};
+const wave = () => `<span class="wave">${[6,11,14,8,12,5].map(h => `<i style="height:${h}px"></i>`).join('')}</span>`;
+
+function topBar(status) {
+  const b = { online: `<span class="badge local">🔒 기기 안 처리</span>`,
+              offline: `<span class="badge local">🔒 기기 안 처리</span><span class="badge off">오프라인</span>`,
+              loading: `<span class="badge warn">모델 준비 중</span>` }[status];
+  return `<div class="top"><span class="name">마주통역</span>${b}<span class="icon-btn" title="설정">⚙️</span></div>`;
+}
+function nav(c, on) {
+  return `<div class="nav">${CONCEPTS[c].tabs.map(t => `<div class="${t === on ? 'on' : ''}"><b>${TAB[t][0]}</b>${TAB[t][1]}</div>`).join('')}</div>`;
+}
+const phone = (inner) => `<div class="phone"><div class="ribbon">시안 · 예시 데이터 · 실제 동작 화면 아님</div>${inner}</div>`;
+function msg(side, pair, play, now) {
+  const who = side === 'a' ? 'A · 한국어' : 'B · 日本語';
+  return `<div class="msg ${side}"><div class="who">${who}</div><div class="src">${pair[0]}</div><div class="dst">${pair[1]}</div>
+    <div class="play ${now ? 'now' : ''}">${play}</div></div>`;
+}
+function talkButtons(live, small) {
+  const h = small ? 'style="height:76px"' : '';
+  return `<div class="talk">
+    <button class="big a ${live === 'b' ? 'idle' : ''} ${live === 'a' ? 'live' : ''}" ${h}>${live === 'a' ? '듣는 중…' : 'A 말하기'}<small>한국어 → 日本語</small></button>
+    <button class="big b ${live === 'a' ? 'idle' : ''} ${live === 'b' ? 'live' : ''}" ${h}>${live === 'b' ? '聞いています…' : 'B 話す'}<small>日本語 → 한국어</small></button></div>`;
+}
+const voicePick = `<div class="voicepick"><span style="white-space:nowrap">출력</span> ${R('중간 변경')}<span class="chip on">👤 내 목소리</span><span class="chip">🤝 손님1</span></div>`;
+
+/* ---------- shared screens (same content in every concept, only placement differs) ---------- */
+function ready(c) {
+  return topBar('loading') + `<div class="body"><div class="pad">
+    <div class="card"><h3>AI 모델 받는 중 ${R('다운로드·저장')}</h3><p>처음 한 번만 받습니다. 받은 뒤에는 인터넷 없이 통역합니다.</p>
+      <div class="bar"><i style="width:62%"></i></div><p>예시: 1.2 GB 중 0.74 GB · Wi-Fi 권장</p></div>
+    <div class="card"><h3>이 기기 확인 ${R('기기 검사')}</h3><p>✅ WebGPU · ✅ 저장 공간 · ⚠️ 영어·중국어 음성은 아직 시험 중</p></div>
+    <div class="card"><h3>마이크 권한</h3><p>말할 때만 켜집니다. 소리는 기기 밖으로 나가지 않습니다.</p><button class="btn ghost">마이크 허용</button></div>
+    <div class="card"><h3>내 목소리 등록 안내 ${R()}</h3><p>번역 음성을 내 목소리로 들려주려면 짧은 글을 읽어 주세요(녹음 길이는 시험 뒤 결정). 나중에 해도 됩니다.</p></div>
+  </div></div>` + nav(c, c === 'c' ? 'cam' : 'chat');
+}
+function camperm(c) {
+  return topBar('online') + `<div class="body"><div class="viewfinder" style="filter:grayscale(1) brightness(.5)"></div>
+    <div class="scrim"><div class="modal"><h3>카메라를 쓸까요? ${D('기능 없음')}</h3>
+      <p>비춘 글자를 그 자리에서 번역합니다. 화면은 <b>이 기기 안에서만</b> 처리하고 저장·전송하지 않습니다.</p>
+      <button class="btn">카메라 허용</button><button class="btn ghost">나중에</button>
+      <div class="card" style="margin-top:10px;border-color:#f0b7b2;background:#fdeceb"><h3 style="color:var(--bad)">거부된 경우</h3>
+      <p>브라우저 주소창의 🔒 → 권한 → 카메라 허용 후 다시 열어 주세요. 대화 통역은 그대로 쓸 수 있어요.</p></div>
+    </div></div></div>` + nav(c, 'cam');
+}
+function viewfinder(extra = '') {
+  // 원문 표지판 위에 번역문을 같은 크기로 덮어 "원문 위치 번역"을 보여 줌(예시 글).
+  const sign = (x, y, fs, src, dst) => `<div class="sign" style="left:${x}px;top:${y}px;font-size:${fs}px">${src}<div class="overlay" style="font-size:${fs - 2}px">${dst}</div><div class="orig">원문 ${src}</div></div>`;
+  return `<div class="viewfinder">
+    ${sign(38, 70, 22, '本日のおすすめ', '오늘의 추천')}
+    ${sign(60, 170, 15, '営業時間 10:00〜21:00', '영업시간 10:00~21:00')}
+    ${sign(120, 240, 15, '現金のみ', '현금만 가능')}
+    ${extra}
+  </div>`;
+}
+function voice(c) {
+  return topBar('online') + `<div class="body"><div class="pad">
+    <div class="card"><h3>👤 내 목소리 ${R('등록·삭제')}</h3><p>등록됨 · 이 기기에만 저장(목소리 특징값만, 녹음 원본은 저장 안 함)</p>
+      <div style="display:flex;gap:8px"><button class="btn ghost">▶ 테스트 재생</button><button class="btn ghost">다시 녹음</button></div></div>
+    <div class="card"><h3>🤝 상대 목소리 추가 ${R('동의 체크')}</h3>
+      <div class="field">이름(예: 손님1) — 실명 필요 없음</div>
+      <div class="check"><span class="box"></span><span><b>상대방 본인이</b> 이 기기에서 자기 목소리를 복제·합성하는 데 동의했습니다. 언제든 삭제할 수 있습니다.</span></div>
+      <button class="btn dis">● 녹음 시작 (동의해야 눌림)</button></div>
+    <div class="card"><h3>🤝 손님1</h3><p>오늘 등록 · 통역 중 출력 목소리로 선택 가능</p><button class="btn ghost" style="color:var(--bad);border-color:var(--bad)">삭제</button></div>
+  </div></div>` + nav(c, 'voice');
+}
+function del(c) {
+  return topBar('online') + `<div class="body"><div class="pad" style="filter:blur(1px)">
+    <div class="card"><h3>🤝 손님1</h3><p>오늘 등록</p></div><div class="card"><h3>대화 기록</h3><p>3개</p></div></div>
+    <div class="scrim"><div class="modal"><h3>'손님1' 목소리를 지울까요? ${R('프로필 삭제')}</h3>
+      <p>이 기기에서 완전히 지워지고 되돌릴 수 없어요. 다른 곳에 사본은 없습니다.</p>
+      <button class="btn danger">목소리 지우기</button>
+      <h3 style="margin-top:14px">대화 기록도 지울까요? ${R('기록 삭제')}</h3><p>원문·번역문 3개가 지워집니다. 서버에는 처음부터 저장하지 않았어요.</p>
+      <button class="btn ghost">대화 기록 지우기</button><button class="btn ghost">취소</button>
+    </div></div></div>` + nav(c, 'voice');
+}
+
+/* ---------- concept-specific conversation & camera ---------- */
+const VIEWS = {
+  a: {
+    chat: () => topBar('offline') + `<div class="body">
+      <div class="langs"><div class="lang a">A 🇰🇷 한국어</div><button class="swap">⇄</button><div class="lang b">日本語 🇯🇵 B</div></div>
+      <div class="log">${msg('a', EX.a1, '🔊 재생 끝 · 내 목소리')}${msg('b', EX.b1, '🔊 재생 끝 · 내 목소리')}</div>
+      <div class="state">대기 중 · 말할 사람의 버튼을 누르세요 ${R('A/B 통역')}</div>${voicePick}${talkButtons(null)}</div>` + nav('a', 'chat'),
+    talk: () => topBar('online') + `<div class="body">
+      <div class="langs"><div class="lang a">A 🇰🇷 한국어</div><button class="swap">⇄</button><div class="lang b">日本語 🇯🇵 B</div></div>
+      <div class="log">${msg('a', EX.a1, '🔊 재생 끝')}${msg('b', EX.b1, '🔊 재생 끝')}${msg('a', EX.a2, '🔊 B에게 재생 중 · 내 목소리 ' + wave(), true)}</div>
+      <div class="state live">말하는 중 (A의 말 → 일본어) ${D('지연 미정')}</div>${voicePick}${talkButtons(null)}</div>` + nav('a', 'chat'),
+    cam: () => topBar('online') + `<div class="body">${viewfinder(`<div class="camhint">글자에 비추면 그 자리에 한국어가 겹쳐 보여요 · 日本語 → 한국어 ${D('기능 없음')}</div>`)}</div>` + nav('a', 'cam'),
+  },
+  b: {
+    chat: () => topBar('offline') + `<div class="body">
+      <div class="half flip"><div class="sub">B · 日本語 — 相手側(向かい側から読めます)</div><div class="line">${EX.a1[1]}</div>
+        <button class="big b" style="height:84px;flex:none">B 話す<small>日本語 → 한국어</small></button></div>
+      <div class="strip"><div class="mini">대기 중 ${D('회전 화면')} <span style="margin-left:auto">출력: 👤 내 목소리 ▾</span></div>${nav('b', 'chat')}</div>
+      <div class="half"><div class="sub">A · 한국어 — 내 쪽</div><div class="line">${EX.b1[1]}</div>
+        <button class="big a" style="height:84px;flex:none">A 말하기<small>한국어 → 日本語</small></button></div>
+    </div>`,
+    talk: () => topBar('online') + `<div class="body">
+      <div class="half flip"><div class="sub">B · 日本語 — 🔊 재생 중 ${wave()}</div><div class="line" style="font-size:22px">${EX.a2[1]}</div>
+        <button class="big b idle" style="height:84px;flex:none">B 話す<small>日本語 → 한국어</small></button></div>
+      <div class="strip"><div class="mini" style="color:var(--ok);font-weight:700">말하는 중 (A → 일본어) ${R('A/B 통역')} <span style="margin-left:auto;color:var(--ink);font-weight:400">출력: 👤 내 목소리 ▾</span></div>${nav('b', 'chat')}</div>
+      <div class="half"><div class="sub">A · 한국어 — 방금 한 말</div><div class="line">${EX.a2[0]}</div>
+        <button class="big a" style="height:84px;flex:none">A 말하기<small>한국어 → 日本語</small></button></div>
+    </div>`,
+    cam: () => topBar('online') + `<div class="body">${viewfinder(`<div class="camhint">카메라·목소리 화면은 돌리지 않고 내 쪽 방향으로 보여요 ${D('기능 없음')}</div>`)}</div>` + nav('b', 'cam'),
+  },
+  c: {
+    chat: () => topBar('offline') + `<div class="body">${viewfinder()}
+      <div class="sheet"><div class="grab"></div>
+        <div class="log" style="max-height:200px">${msg('a', EX.a1, '🔊 재생 끝')}${msg('b', EX.b1, '🔊 재생 끝')}</div>
+        <div class="state">대기 중 · 카메라 위에서 바로 대화 ${R('A/B 통역')}</div>${talkButtons(null, true)}</div></div>` + nav('c', 'chat'),
+    talk: () => topBar('online') + `<div class="body">${viewfinder()}
+      <div class="sheet"><div class="grab"></div>
+        <div class="log" style="max-height:200px">${msg('b', EX.b1, '🔊 재생 끝')}${msg('a', EX.a2, '🔊 B에게 재생 중 ' + wave(), true)}</div>
+        <div class="state live">말하는 중 (A → 일본어) · 출력 👤 내 목소리 ▾</div>${talkButtons(null, true)}</div></div>` + nav('c', 'chat'),
+    cam: () => topBar('online') + `<div class="body">${viewfinder(`<div class="camhint">日本語 → 한국어 · 글자를 누르면 크게 · 📌 고정 ${D('기능 없음')}</div>`)}
+      <div class="sheet"><div class="grab"></div><div class="talk" style="padding-top:4px">
+        <button class="big a" style="height:60px">A 말하기</button><button class="big b" style="height:60px">B 話す</button></div></div></div>` + nav('c', 'cam'),
+  },
+};
+
+function render(c, s) {
+  const v = VIEWS[c];
+  const inner = { ready: () => ready(c), camperm: () => camperm(c), voice: () => voice(c), delete: () => del(c),
+                  chat: v.chat, talk: v.talk, cam: v.cam }[s]();
+  return phone(inner);
+}
+
+const q = new URLSearchParams(location.search);
+const only = q.get('screen');
+const app = document.getElementById('app');
+let html = `<div class="grid" style="margin-top:8px">${Object.keys(CONCEPTS).map(c => `<div class="cell" style="width:360px"><div class="cap" style="font-size:15px;color:var(--ink)">${CONCEPTS[c].name}</div></div>`).join('')}</div>`;
+for (const [s, title] of SCREENS) {
+  if (only && only !== s) continue;
+  html += `<div class="row-title" id="row-${s}">${title}</div><div class="grid">` +
+    Object.keys(CONCEPTS).map(c => `<div class="cell" data-c="${c}" data-s="${s}"><div class="cap">${CONCEPTS[c].name}</div>${render(c, s)}</div>`).join('') + `</div>`;
+}
+app.innerHTML = html;
+</script>
+</body>
+</html>

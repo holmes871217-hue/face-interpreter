@@ -6,6 +6,15 @@
 - 지금 어디까지 했나 / 다음 할 일: `docs/STATUS.md` ← **작업 시작 전에 반드시 읽고, 끝나면 갱신**
 - 조사·측정 기록과 출처: `docs/PHASE0_REPORT.md`
 
+## 역할 분담과 반영 규칙 (2026-11-30 추가, 아래 "검수 흐름"보다 우선)
+
+- **GPT Work**: 기획·관리·독립 검수. **Claude Code**: 개발·UI. 자세한 규칙은 `AGENTS.md`.
+- 작업은 `work/<주제>-<YYYYMMDD>` 브랜치에서 하고, **main 변경·푸시·배포는 GPT Work 승인 뒤에만** 한다
+  (main에 푸시하면 바로 배포됨). 승인 전에는 작업 브랜치도 푸시하지 않는다.
+- 작업을 마치면 `AGENTS.md` 3장 형식의 검수 요청서를 `docs/review/`에 쓴다.
+- 놀픽, ai-voice-translator 등 다른 저장소는 접근·병합하지 않는다.
+- 함께 볼 문서: `PROJECT.md`(요구사항 요약 + SPEC 뒤 추가 요구), `TASKS.md`, `HANDOVER.md`, `CHANGELOG.md`.
+
 ## 소유자와 일하는 방식
 
 - 소유자는 주로 **휴대폰(Claude 앱)**으로 대화하고, 갤럭시 S22 울트라 크롬에서 직접 검수한다. 터미널·PC가 없다고 가정한다.
@@ -17,7 +26,7 @@
 ## 검수 흐름 (클라우드에서 수정 → 휴대폰 확인)
 
 1. 코드를 고친다(`bench/`).
-2. `cd bench && npm ci --ignore-scripts && npm run build`로 타입검사·빌드가 통과하는지 확인한다.
+2. `cd bench && npm ci --ignore-scripts && npm test && npm run build`로 테스트·타입검사·빌드가 통과하는지 확인한다.
 3. `main`에 커밋·푸시하면 GitHub Actions(`.github/workflows/pages.yml`)가 자동 빌드·배포한다.
    배포 확인: `gh api repos/holmes871217-hue/face-interpreter/actions/runs --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"'`
 4. 배포 주소: **https://holmes871217-hue.github.io/face-interpreter/**

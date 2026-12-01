@@ -1,0 +1,90 @@
+// Combined check for PR #3 (fail-closed stable mode: a take that failed every check is never played) and PR #5
+// (diagnostic trace lock) on the shared entry point synthesizeVerified(). Fake engine, synthetic PCM only.
+import { afterEach, describe, expect, it } from 'vitest';
+import { _setEngineModuleForTest, DIAG_RESET_NEEDED, diagIsActive, engineDiag, synthesizeVerified, type EngineDiagEvent, type Verifier } from './tts';
+
+const TEXT = 'Good morning.';                    // en, ~1 s expected
+const tone = () => { const f = new Float32Array(44100); for (let i = 0; i < f.length; i++) f[i] = 0.1 * Math.sin(i / 7); return f; };
+const silence = () => new Float32Array(44100);  // rejected as 무음 by the take checks
+
+interface Fake { generates: number; tracing: boolean; violations: number; offFails: number; takes: (() => Float32Array)[]; onGenerate?: () => Promise<void> }
+function install(takes: (() => Float32Array)[]): Fake {
+  const f: Fake = { generates: 0, tracing: false, violations: 0, offFails: 0, takes };
+  _setEngineModuleForTest({
+    engine: {
+      init: async () => {}, onFatal: () => {}, onEncoderProgress: () => {},
+      diag: async (on: boolean): Promise<EngineDiagEvent[]> => {
+        if (on) { f.tracing = true; return []; }
+        if (f.offFails > 0) { f.offFails--; throw new Error('fake: switch-off failed'); }
+        f.tracing = false; return [];
+      },
+    },
+    localFetch: async () => {
+      const k = f.generates++;
+      if (f.tracing) f.violations++;
+      await f.onGenerate?.();
+      const pcm = f.takes[Math.min(k, f.takes.length - 1)]();
+      return new Response(new Uint8Array(pcm.buffer as ArrayBuffer), { status: 200 });
+    },
+  });
+  return f;
+}
+const run = (max = 3, signal?: AbortSignal, verify?: Verifier) => synthesizeVerified(TEXT, 'en', { kind: 'auto' }, { play: false, maxAttempts: max, signal, verify });
+
+afterEach(() => _setEngineModuleForTest(null));
+
+describe('fail-closed stable mode × diagnostic lock', () => {
+  it('a run whose every take fails reports played:false and holds the lock between attempts (during the content check)', async () => {
+    const f = install([tone, tone, tone]);         // audible takes that pass the length/loudness checks…
+    let refusedBetween = 0;
+    // …but the content check calls them unintelligible. It runs between attempts, after each generation has finished,
+    // so only the stable-mode run's own hold keeps the diagnostic out here.
+    const verify: Verifier = async () => {
+      await engineDiag(true).catch(() => { refusedBetween++; });
+      return { text: 'xx', cer: 1, ms: 1 };
+    };
+    const r = await run(3, undefined, verify);
+    expect(r.ok).toBe(false);
+    expect(r.played).toBe(false);
+    expect(r.attempts).toBe(3);
+    expect(r.rejected.length).toBe(3);
+    expect(refusedBetween).toBe(3);
+    expect(f.violations).toBe(0);
+    await engineDiag(true);                     // released afterwards
+    await engineDiag(false);
+  });
+
+  it('while tracing, the stable-mode run is refused before any generation (nothing generated, nothing played)', async () => {
+    const f = install([tone]);
+    await engineDiag(true);
+    await expect(run()).rejects.toThrow('계산 비교 진단 중');
+    expect(f.generates).toBe(0);
+    await engineDiag(false);
+    const r = await run();
+    expect(r.ok).toBe(true);
+    expect(f.violations).toBe(0);
+  });
+
+  it('trace state unknown and the switch-off still unconfirmed: refused, nothing generated or played', async () => {
+    const f = install([tone]);
+    await engineDiag(true);
+    f.offFails = 2;
+    await expect(engineDiag(false)).rejects.toThrow();
+    await expect(run()).rejects.toThrow(DIAG_RESET_NEEDED);
+    expect(f.generates).toBe(0);
+    const r = await run();                       // confirmed off on this retry
+    expect(r.ok).toBe(true);
+    expect(f.violations).toBe(0);
+  });
+
+  it('a cancelled stable-mode run releases the lock (PR #3 cancellation × PR #5 counting)', async () => {
+    const f = install([silence, tone]);
+    const ac = new AbortController();
+    f.onGenerate = async () => { ac.abort(); };
+    await expect(run(3, ac.signal)).rejects.toThrow();
+    expect(diagIsActive()).toBe(false);
+    await engineDiag(true);
+    await engineDiag(false);
+    expect(f.violations).toBe(0);
+  });
+});

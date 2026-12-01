@@ -1,0 +1,9 @@
+[diag-test] diag-on en-savannah {"sha":"c96f5f795398fb3e","samples":185220,"events":75,"frames":74,"prefills":1}
+[diag-test] diag-on zh-meilin {"sha":"d4fabbaf2afc423f","samples":152880,"events":64,"frames":63,"prefills":1}
+[diag-test] diag-on ko-seoyeon {"sha":"588e1a5ee739d4dd","samples":185220,"events":75,"frames":74,"prefills":1}
+[diag-test] rerun en-savannah 일치 (75단계 모두 같음, 점수차 최대 0.000) | raw: 일치 (75단계 모두 같음, 점수차 최대 0.000)
+[diag-test] rerun zh-meilin 일치 (64단계 모두 같음, 점수차 최대 0.000) | raw: 일치 (64단계 모두 같음, 점수차 최대 0.000)
+[diag-test] rerun ko-seoyeon 일치 (75단계 모두 같음, 점수차 최대 0.000) | raw: 일치 (75단계 모두 같음, 점수차 최대 0.000)
+[diag-test] seed 1235 vs ref 2/76단계에서 뽑은 소리 단위 다름 · 프레임 3 코드북 2 · 1·2등 차이 0.41/0.41 · 그 전 점수차 최대 0.000 | first frame stage 2
+[diag-test] VERDICTS {"off_equals_old_en":true,"off_equals_old_zh":true,"on_equals_off_en":true,"on_equals_off_zh":true,"rerun_same_en-savannah":true,"rerun_raw_same_en-savannah":true,"rerun_same_zh-meilin":true,"rerun_raw_same_zh-meilin":true,"rerun_same_ko-seoyeon":true,"rerun_raw_same_ko-seoyeon":true,"seed_detected":true,"crafted_ids":true,"crafted_prefill":true,"crafted_length":true,"crafted_drift":true,"crafted_probe":true}
+[diag-test] DONE

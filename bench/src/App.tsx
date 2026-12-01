@@ -4,15 +4,17 @@ import { installGlobalErrorCapture } from './lib/report';
 import { ReportBar } from './ReportBar';
 import { AsrPanel } from './panels/AsrPanel';
 import { DevicePanel } from './panels/DevicePanel';
+import { FaceToFacePanel } from './panels/FaceToFacePanel';
 import { MtPanel } from './panels/MtPanel';
 import { NetworkPanel } from './panels/NetworkPanel';
 import { PipelinePanel } from './panels/PipelinePanel';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { TtsPanel } from './panels/TtsPanel';
+import { useInterpreter } from './panels/useInterpreter';
 import { useStore } from './store';
 
 const TABS = [
-  ['device', '기기'], ['asr', '음성인식'], ['mt', '번역'], ['tts', '합성·음성'], ['pipe', '통합 통역'], ['net', '네트워크'], ['results', '결과'],
+  ['device', '기기'], ['asr', '음성인식'], ['mt', '번역'], ['tts', '합성·음성'], ['f2f', '마주보기'], ['pipe', '통합 통역'], ['net', '네트워크'], ['results', '결과'],
 ] as const;
 type Tab = typeof TABS[number][0];
 
@@ -33,14 +35,24 @@ function useUpdateCheck() {
 
 export function App() {
   const latest = useUpdateCheck();
+  // ?f2f=<state> opens the 마주보기 screen with a fixed example state (for checking the layout; example text only).
+  const [demo] = useState(() => new URLSearchParams(location.search).get('f2f'));
   const [tab, setTab] = useState<Tab>(() => {
+    if (demo) return 'f2f';
     try { return (localStorage.getItem('tab') as Tab) || 'device'; } catch { return 'device'; }
   });
   const [sw, setSw] = useState('확인 중');
+  // One interpreting session for the 통합 통역 and 마주보기 tabs, so only one turn can run at a time.
+  const interp = useInterpreter();
   const ready = {
     asr: useStore(s => Object.keys(s.asrLoaded).length > 0),
     mt: useStore(s => s.mtLoaded.length > 0),
     tts: useStore(s => s.ttsLoaded),
+  };
+
+  const update = async () => {
+    try { await (await navigator.serviceWorker.getRegistration())?.update(); } catch { /* ignore */ }
+    location.replace(new URL(`./?v=${latest}`, document.baseURI).href);
   };
 
   useEffect(() => { installGlobalErrorCapture(); void registerSW().then(setSw); }, []);
@@ -58,10 +70,7 @@ export function App() {
         </div>
       </header>
       {latest && (
-        <button className="update" onClick={async () => {
-          try { await (await navigator.serviceWorker.getRegistration())?.update(); } catch { /* ignore */ }
-          location.replace(new URL(`./?v=${latest}`, document.baseURI).href);
-        }}>새 버전({latest})이 있습니다 · 눌러서 업데이트</button>
+        <button className="update" onClick={update}>새 버전({latest})이 있습니다 · 눌러서 업데이트</button>
       )}
       <ReportBar />
       <nav>{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
@@ -71,7 +80,8 @@ export function App() {
         <div hidden={tab !== 'asr'}><AsrPanel /></div>
         <div hidden={tab !== 'mt'}><MtPanel /></div>
         <div hidden={tab !== 'tts'}><TtsPanel /></div>
-        <div hidden={tab !== 'pipe'}><PipelinePanel /></div>
+        <div hidden={tab !== 'f2f'}>{tab === 'f2f' && <FaceToFacePanel it={interp} demo={demo} onExit={() => setTab('device')} onUpdate={latest ? update : null} />}</div>
+        <div hidden={tab !== 'pipe'}><PipelinePanel it={interp} /></div>
         <div hidden={tab !== 'net'}><NetworkPanel swState={sw} /></div>
         <div hidden={tab !== 'results'}><ResultsPanel /></div>
       </main>

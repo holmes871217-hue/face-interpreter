@@ -1,7 +1,7 @@
 /** ZONOS3-Mini through its official in-browser engine (WebGPU, Web Worker). The engine serves its HTTP-shaped API
  *  in-process via `localFetch`: requests to /v2/* never touch the network. */
 import { CODES, type Lang } from '../data/languages';
-import { audioContext, concat, playPcm, StreamPlayer } from './audio';
+import { audioContext, concat, playbackAborted, playPcm, StreamPlayer } from './audio';
 import { ZONOS_BASE } from './models';
 
 interface EngineModule {
@@ -10,6 +10,8 @@ interface EngineModule {
     onFatal(cb: (m: string) => void): void;
     onEncoderProgress(cb: (p: { models: string[]; loaded: number; total: number; fetched: number }) => void): void;
     onStage?(cb: (s: string) => void): void;
+    /** Patch 0002: diagnostic trace on (fresh) / off (returns the events). See src/lib/diag.ts. */
+    diag?(on: boolean): Promise<EngineDiagEvent[]>;
   };
   localFetch(input: string, init?: RequestInit): Promise<Response>;
 }
@@ -58,6 +60,97 @@ export function loadTts(onProgress: (p: EngineProgress) => void, onEncoder?: (p:
 }
 
 export function ttsFatal() { return fatal; }
+
+/** One diagnostic event from the patched engine (numbers only): a prefill's input hashes or a sampled frame's ids,
+ *  top-2 logits per codebook, per-codebook logit sums and the LACI probe argmax. */
+export type EngineDiagEvent =
+  | { k: 'p'; slot: number; rows: number; ids: number; cond: number }
+  | { k: 'f'; row: number; ids: number[]; top: number[]; sum: number[]; probe: number };
+
+/** Turns the engine's diagnostic trace on (clearing it) or off (returning it). Only src/lib/diag.ts calls this. */
+/** Mutual exclusion between the diagnostic trace and ordinary synthesis. The app tracks what it knows about the
+ *  engine worker's trace:
+ *  - 'off'     confirmed off (the worker answered a switch-off): ordinary synthesis may run;
+ *  - 'on'      switched on: only the diagnostic's own requests may run;
+ *  - 'unknown' a switch-off failed or timed out, or a failed switch-on could not be confirmed off: the worker may
+ *              still be tracing, so NOTHING may run until a switch-off is confirmed (retried before each request) or
+ *              the page (and with it the worker) is reloaded.
+ *  While ordinary synthesis runs (synthActive > 0) the trace cannot be switched on. */
+type TraceState = 'off' | 'on' | 'unknown';
+let trace: TraceState = 'off';
+let synthActive = 0;
+/** Set synchronously when a diagnostic start is admitted and held until it has finished starting (or failed), so
+ *  nothing else can start in the gaps while it waits for the worker (recovery confirmation, switch-on). */
+let diagStarting = false;
+/** How long the engine may take to acknowledge diag on/off (it answers after requests already queued in the worker). */
+export const DIAG_ENGINE_TIMEOUT_MS = 60_000;
+export const DIAG_RESET_NEEDED = '계산 비교 진단을 끄지 못해 엔진이 아직 기록 중일 수 있습니다. 페이지를 새로고침해 엔진을 다시 시작하세요.';
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error(`${what}: 엔진 응답 없음(${ms / 1000}초)`)), ms); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(t));
+}
+
+/** True while ordinary synthesis is blocked by the diagnostic (trace on, or not confirmed off). */
+export function diagIsActive(): boolean { return trace !== 'off' || diagStarting; }
+/** True when a switch-off could not be confirmed: retried automatically, otherwise reload the page. */
+export function diagNeedsReset(): boolean { return trace === 'unknown'; }
+
+/** Asks the worker to stop tracing and waits for its answer (the answer is the confirmation). */
+async function confirmOff(eng: EngineModule['engine']): Promise<EngineDiagEvent[]> {
+  try {
+    const ev = await withTimeout(eng.diag!(false), DIAG_ENGINE_TIMEOUT_MS, '진단 끄기');
+    trace = 'off';
+    return ev;
+  } catch (e) {
+    trace = 'unknown';
+    throw e;
+  }
+}
+
+export async function engineDiag(on: boolean): Promise<EngineDiagEvent[]> {
+  if (!mod) throw new Error('TTS engine not loaded');
+  const eng = mod.engine;
+  if (!eng.diag) throw new Error('이 엔진 빌드에는 진단 기능이 없습니다');
+  if (!on) return confirmOff(eng);
+  // Admission is checked and reserved in one synchronous step, before any await: a second start or an ordinary
+  // synthesis arriving while this one waits for the worker is refused (no check-then-await gap).
+  if (trace === 'on' || diagStarting) throw new Error('이미 계산 비교 진단이 진행 중입니다.');
+  if (synthActive > 0) throw new Error('다른 합성이 진행 중이라 진단을 시작할 수 없습니다. 합성이 끝난 뒤 다시 시도하세요.');
+  diagStarting = true;
+  try {
+    if (trace === 'unknown') {
+      try { await confirmOff(eng); } catch { throw new Error(DIAG_RESET_NEEDED); }
+    }
+    trace = 'on';
+    try {
+      return await withTimeout(eng.diag(true), DIAG_ENGINE_TIMEOUT_MS, '진단 켜기');
+    } catch (e) {
+      // The worker may or may not be tracing now: confirm it is off before anything else may run.
+      await confirmOff(eng).catch(() => {});   // on failure trace stays 'unknown'
+      throw e;
+    }
+  } finally {
+    diagStarting = false;
+  }
+}
+
+/** Entry check of every synthesis: refuses while tracing; when the trace state is unknown, first tries to confirm
+ *  the switch-off and refuses if the worker still does not answer. */
+async function diagGate(diagCase: boolean | undefined): Promise<void> {
+  if ((trace === 'on' || diagStarting) && !diagCase) throw new Error(DIAG_BUSY);
+  if (trace === 'unknown') {
+    if (!mod?.engine.diag) throw new Error(DIAG_RESET_NEEDED);
+    try { await confirmOff(mod.engine); } catch { throw new Error(DIAG_RESET_NEEDED); }
+    // a diagnostic cannot start while this request counts in synthActive, but check again after the wait anyway
+    // (the cast: TypeScript does not see that the await may have changed `trace`)
+    if (((trace as TraceState) === 'on' || diagStarting) && !diagCase) throw new Error(DIAG_BUSY);
+  }
+}
+
+/** Tests only: install a fake engine module and clear the diagnostic/synthesis state. */
+export function _setEngineModuleForTest(m: EngineModule | null): void { mod = m; trace = 'off'; synthActive = 0; diagStarting = false; }
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   if (!mod) throw new Error('TTS engine not loaded');
@@ -155,9 +248,25 @@ export function frameCap(text: string, lang: Lang): number {
   return Math.ceil(15 * (2 + text.length / charsPerSec));
 }
 
-export interface SynthOptions { play: boolean; seed?: number; signal?: AbortSignal; laci?: boolean; prebufferSec?: number; keepPcm?: boolean }
+export interface SynthOptions {
+  play: boolean; seed?: number; signal?: AbortSignal; laci?: boolean; prebufferSec?: number; keepPcm?: boolean;
+  /** Set only by src/lib/diag.ts: the one request allowed while the engine trace is on. */
+  diagCase?: true;
+}
+
+const DIAG_BUSY = '계산 비교 진단 중에는 다른 합성을 할 수 없습니다. 진단이 끝난 뒤 다시 시도하세요.';
 
 export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions = { play: true }): Promise<TtsResult> {
+  // While the diagnostic trace is on, nothing but its fixed examples may be synthesized (no real conversation in a trace).
+  if ((trace === 'on' || diagStarting) && !opts.diagCase) throw new Error(DIAG_BUSY);
+  synthActive++;   // counted before the gate's await, so the trace cannot be switched on meanwhile
+  try {
+    await diagGate(opts.diagCase);
+    return await synthesizeOnce(text, lang, voice, opts);
+  } finally { synthActive--; }
+}
+
+async function synthesizeOnce(text: string, lang: Lang, voice: VoiceRef, opts: SynthOptions): Promise<TtsResult> {
   const cap = frameCap(text, lang);
   const body: Record<string, unknown> = {
     text, language: CODES.zonos[lang], stream: true, format: 'pcm', seed: opts.seed ?? 1234,
@@ -171,8 +280,26 @@ export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts
   else if (voice.kind === 'auto') body.speaker_embedding_id = AUTO_VOICE[lang];
   else { body.speaker_embedding_base64 = npyBase64(voice.embedding); body.speaker_embedding_name = 'profile.npy'; }
 
+  if (opts.signal?.aborted) throw playbackAborted();
   const ctx = opts.play ? await audioContext() : null;
+  if (opts.signal?.aborted) throw playbackAborted();
   const player = ctx ? new StreamPlayer(ctx, SAMPLE_RATE, opts.prebufferSec ?? 0.4) : null;
+  // "Stop interpreting" (abort) cuts off what is already playing, not only the generation.
+  const onAbort = () => player?.stop();
+  opts.signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await streamTake(body, cap, laci, player, opts);
+  } catch (e) {
+    player?.stop();
+    throw e;
+  } finally {
+    opts.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Requests one take from the engine, streams it into `player` (if any) and measures it. */
+async function streamTake(body: Record<string, unknown>, cap: number, laci: boolean, player: StreamPlayer | null,
+    opts: SynthOptions): Promise<TtsResult> {
   const t0 = performance.now();
   let r = await api('/v2/generate', { method: 'POST', body: JSON.stringify(body), signal: opts.signal });
   if (r.status === 400 && laci) {
@@ -214,7 +341,11 @@ export async function synthesize(text: string, lang: Lang, voice: VoiceRef, opts
   const totalMs = performance.now() - t0;
   const audioSec = samples / SAMPLE_RATE;
   let playbackEndMs: number | null = null;
-  if (player) { await player.ended(); playbackEndMs = performance.now() - t0; }
+  if (player) {
+    await player.ended();
+    if (player.stopped || opts.signal?.aborted) throw playbackAborted();
+    playbackEndMs = performance.now() - t0;
+  }
   return {
     ttfaMs: ttfa, firstPlayMs: player?.firstPlayAt ? player.firstPlayAt - t0 : null,
     totalMs, audioSec, rtf: audioSec > 0 ? totalMs / 1000 / audioSec : NaN, playbackEndMs,
@@ -261,8 +392,22 @@ export const MAX_CER = 0.4;
  * it is truncated, runaway or silent, then play the first good take. Costs latency (no streaming) but the
  * listener never hears a broken take. Workaround for unstable generation on some phone GPUs.
  */
-export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef,
-  opts: { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier } = {}): Promise<VerifiedResult> {
+type VerifiedOptions = { laci?: boolean; maxAttempts?: number; seed?: number; signal?: AbortSignal; play?: boolean; verify?: Verifier;
+  /** Called right before the chosen take starts playing (after generation and checks), e.g. to show "playing". */
+  onPlayStart?: () => void };
+
+/** Counts as ordinary synthesis for its whole run (attempts and the checks between them), so the diagnostic cannot
+ *  switch its trace on between two attempts. */
+export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions = {}): Promise<VerifiedResult> {
+  if (trace === 'on' || diagStarting) throw new Error(DIAG_BUSY);
+  synthActive++;
+  try {
+    await diagGate(false);
+    return await synthesizeVerifiedOnce(text, lang, voice, opts);
+  } finally { synthActive--; }
+}
+
+async function synthesizeVerifiedOnce(text: string, lang: Lang, voice: VoiceRef, opts: VerifiedOptions): Promise<VerifiedResult> {
   // Unlock audio now, while we are still inside the tap that started this: Android Chrome only lets audio start
   // from a user gesture, and the take is played seconds later, after generation and checks.
   if (opts.play !== false) await audioContext();
@@ -286,7 +431,7 @@ export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceR
     }
     if (!prob) {
       const readyMs = performance.now() - t0;
-      if (opts.play !== false && r.pcm) await playPcm(r.pcm, SAMPLE_RATE);
+      if (opts.play !== false && r.pcm) { if (!opts.signal?.aborted) opts.onPlayStart?.(); await playPcm(r.pcm, SAMPLE_RATE, opts.signal); }
       return { ...r, attempts: i + 1, rejected, ok: true, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
         heard: heard?.text, heardCer: heard?.cer, checkMs };
     }
@@ -295,7 +440,7 @@ export async function synthesizeVerified(text: string, lang: Lang, voice: VoiceR
   }
   const pick = best ?? { r: last! };
   const readyMs = performance.now() - t0;
-  if (opts.play !== false && pick.r.pcm) await playPcm(pick.r.pcm, SAMPLE_RATE);
+  if (opts.play !== false && pick.r.pcm) { if (!opts.signal?.aborted) opts.onPlayStart?.(); await playPcm(pick.r.pcm, SAMPLE_RATE, opts.signal); }
   return { ...pick.r, attempts: max, rejected, ok: false, readyMs, firstPlayMs: readyMs, playbackEndMs: performance.now() - t0, pcm: undefined,
     heard: pick.heard?.text, heardCer: pick.heard?.cer, checkMs };
 }

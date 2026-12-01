@@ -65,7 +65,10 @@ export function AsrPanel() {
       const ref = ASR_PROMPTS[lang][prompt];
       const row: Row = { model: cand.id, lang, ref, text: out.text, asrMs: out.ms, audioSec: out.audioSec, endDetectMs: r.endDetectMs, netDuring: net };
       setRows(x => [row, ...x]);
-      await record('asr', { ...row, cer: cer(ref, out.text), backend, stoppedBy: r.stoppedBy });
+      // Saved without what was heard: it is a transcript of a real person's voice (AGENTS.md 5장). The fixed test
+      // sentence (ref) and the error rate are kept; the transcript stays on screen for this session only.
+      const { text: _heard, ...saved } = row;
+      await record('asr', { ...saved, textSaved: false, cer: cer(ref, out.text), backend, stoppedBy: r.stoppedBy });
     } catch (e) { setErr(String(e)); }
     setRec('idle');
   };
@@ -116,7 +119,7 @@ export function AsrPanel() {
             ))}
           </tbody>
         </table>
-        <p className="note">CER은 읽은 문장과의 문자 오류율(문장부호·공백 제외)로 참고용입니다. 읽기 실수도 오류로 계산됩니다.</p>
+        <p className="note">CER은 읽은 문장과의 문자 오류율(문장부호·공백 제외)로 참고용입니다. 읽기 실수도 오류로 계산됩니다. 인식 결과 글자는 저장하지 않습니다(화면에만 잠시 보임). 기록에는 시험 문장·오류율·시간만 남습니다.</p>
       </Section>
     </>
   );
