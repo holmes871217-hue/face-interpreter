@@ -28,7 +28,7 @@ class FakeAudioContext {
 const finishAll = () => { for (const s of sources) if (s.started && !s.stopped) { s.stopped = true; s.onended?.(); } };
 const sounding = () => sources.filter(s => s.started && !s.stopped).length;
 
-const { activePlaybackCount, playPcm, stopAllPlayback } = await import('./audio');
+const { activePlaybackCount, playPcm, stopAllPlayback, StreamPlayer } = await import('./audio');
 const { _setEngineModuleForTest, synthesize, synthesizeVerified } = await import('./tts');
 type Verifier = import('./tts').Verifier;
 
@@ -36,7 +36,7 @@ const tone = (n = 44100) => { const f = new Float32Array(n); for (let i = 0; i <
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 /** Fake engine: each generate returns a whole take, or (stream mode) the take in two chunks with a gate in between. */
-function install(opts: { stream?: boolean; ignoreAbort?: boolean } = {}) {
+function install(opts: { stream?: boolean; ignoreAbort?: boolean; empty?: boolean } = {}) {
   const st = { generates: 0, releaseSecond: null as null | (() => void) };
   _setEngineModuleForTest({
     engine: { init: async () => {}, onFatal: () => {}, onEncoderProgress: () => {}, diag: async () => [] },
@@ -44,6 +44,7 @@ function install(opts: { stream?: boolean; ignoreAbort?: boolean } = {}) {
       st.generates++;
       const pcm = tone(44100);
       const bytes = new Uint8Array(pcm.buffer as ArrayBuffer);
+      if (opts.empty) return new Response(new ReadableStream<Uint8Array>({ start(c) { c.close(); } }), { status: 200 });
       if (!opts.stream) return new Response(bytes, { status: 200 });
       const half = bytes.length / 2;
       const body = new ReadableStream<Uint8Array>({
@@ -159,6 +160,73 @@ describe('stop interpreting during playback', () => {
     expect(sounding()).toBe(1);
     finishAll();
     await expect(p).resolves.toBeUndefined();
+    expect(activePlaybackCount()).toBe(0);
+  });
+});
+
+// Codex review on 1cb09b2 (P2): a streaming player whose stream ends after its audio has already finished, or that
+// never got any audio, stayed registered for stop-all forever.
+describe('streaming players are released when the stream ends after playback has finished', () => {
+  const ctx = () => new (globalThis as unknown as { AudioContext: new () => AudioContext }).AudioContext();
+
+  it('empty stream: end() releases the player and ended() resolves', async () => {
+    const p = new StreamPlayer(ctx(), 44100, 0);
+    expect(activePlaybackCount()).toBe(1);
+    p.end();
+    await p.ended();
+    expect(activePlaybackCount()).toBe(0);
+  });
+
+  it('last piece already played when the end of the stream arrives: released at end()', async () => {
+    const p = new StreamPlayer(ctx(), 44100, 0);
+    p.push(tone(4410));
+    expect(sounding()).toBe(1);
+    finishAll();                                     // the audio ran out before EOF
+    expect(activePlaybackCount()).toBe(1);           // more audio may still come: not released yet
+    p.end();
+    await p.ended();
+    expect(activePlaybackCount()).toBe(0);
+  });
+
+  it('end() while still playing: released only when the last piece has played', async () => {
+    const p = new StreamPlayer(ctx(), 44100, 0);
+    p.push(tone(4410));
+    p.end();
+    expect(activePlaybackCount()).toBe(1);
+    finishAll();
+    await p.ended();
+    expect(activePlaybackCount()).toBe(0);
+  });
+
+  it('underrun mid-stream then more audio: kept while the stream is open, released after the last piece', async () => {
+    const p = new StreamPlayer(ctx(), 44100, 0);
+    p.push(tone(4410));
+    finishAll();                                     // ran dry mid-stream
+    p.push(tone(4410));
+    expect(activePlaybackCount()).toBe(1);
+    p.end();
+    finishAll();
+    await p.ended();
+    expect(activePlaybackCount()).toBe(0);
+    expect(sources.length).toBe(2);
+  });
+
+  it('streaming synthesis of an empty response leaves no player registered', async () => {
+    install({ empty: true });
+    const r = await synthesize('Good morning.', 'en', { kind: 'auto' }, { play: true, prebufferSec: 0 });
+    expect(r.audioSec).toBe(0);
+    expect(activePlaybackCount()).toBe(0);
+  });
+
+  it('streaming synthesis whose audio finished before EOF leaves no player registered', async () => {
+    const st = install({ stream: true });
+    const p = synthesize('Good morning.', 'en', { kind: 'auto' }, { play: true, prebufferSec: 0 });
+    for (let i = 0; i < 20 && sounding() === 0; i++) await tick();
+    finishAll();                                     // first half played out before the rest arrived
+    st.releaseSecond?.();
+    for (let i = 0; i < 20 && sounding() === 0; i++) await tick();
+    finishAll();
+    await p;
     expect(activePlaybackCount()).toBe(0);
   });
 });

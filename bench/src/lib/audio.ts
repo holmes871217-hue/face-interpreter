@@ -261,6 +261,8 @@ export class StreamPlayer {
   private releaseLast: (() => void) | null = null;
   stopped = false;
   private ending = false;
+  /** Scheduled pieces that have not finished yet. */
+  private playing = 0;
   firstPlayAt: number | null = null;
   underruns = 0;
   gapSec = 0;
@@ -283,8 +285,14 @@ export class StreamPlayer {
     this.flush();
   }
 
-  /** Call when the stream is complete: plays whatever is still buffered. */
-  end() { this.ending = true; this.flush(); }
+  /** Call when the stream is complete: plays whatever is still buffered. If nothing is left to play (an empty stream,
+   *  or the last piece finished before the end of the stream arrived), the player is released here, because no later
+   *  'ended' event will come to do it. */
+  end() {
+    this.ending = true;
+    this.flush();
+    if (this.playing === 0) this.release();
+  }
 
   private flush() {
     if (this.stopped || !this.pending.length) return;
@@ -307,11 +315,12 @@ export class StreamPlayer {
     this.next = at + buf.duration;
     this.started = true;
     this.sources.push(src);
+    this.playing++;
     this.lastEnd = new Promise(r => {
       this.releaseLast = r;
       // leave the stop-all list only when the stream is complete and its last piece has played (an underrun mid-stream
       // must not drop a player that will get more audio)
-      src.onended = () => { if (this.ending && this.sources[this.sources.length - 1] === src) this.release(); r(); };
+      src.onended = () => { this.playing--; if (this.ending && this.playing === 0) this.release(); r(); };
     });
   }
 
