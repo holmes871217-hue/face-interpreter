@@ -29,15 +29,20 @@ class FakeAudioContext {
   createMediaStreamSource() { graph.sources++; return { connect() { graph.connects++; }, disconnect() { graph.disconnects++; } }; }
   createGain() { return { gain: { value: 1 }, connect(x: unknown) { graph.connects++; return x; } }; }
 }
+/** When set, the next AudioWorkletNode constructor throws (initialisation failure after the permission was granted). */
+let nodeThrows = false;
 class FakeAudioWorkletNode {
   port = { onmessage: null as ((e: { data: Float32Array }) => void) | null, close() {} };
-  constructor() { graph.nodes++; lastNode = this; }
+  constructor() {
+    if (nodeThrows) { nodeThrows = false; throw Object.assign(new Error('worklet node failed'), { name: 'InvalidStateError' }); }
+    graph.nodes++; lastNode = this;
+  }
   connect(x: unknown) { graph.connects++; return x; }
   disconnect() { graph.disconnects++; }
 }
 
 /** getUserMedia whose answers the test releases: grant() gives a stream with one fake track, deny() refuses. */
-const pending: { grant: () => FakeTrack[]; deny: () => void }[] = [];
+const pending: { grant: (tracks?: number) => FakeTrack[]; deny: () => void }[] = [];
 let calls = 0;
 const g = globalThis as unknown as Record<string, unknown>;
 g.AudioContext = FakeAudioContext;
@@ -49,7 +54,11 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
       calls++;
       return new Promise((res, rej) => {
         pending.push({
-          grant: () => { const t: FakeTrack = { stopped: false, stops: 0, stop() { t.stopped = true; t.stops++; } }; res({ getTracks: () => [t] }); return [t]; },
+          grant: (n = 1) => {
+            const ts = Array.from({ length: n }, () => { const t: FakeTrack = { stopped: false, stops: 0, stop() { t.stopped = true; t.stops++; } }; return t; });
+            res({ getTracks: () => ts });
+            return ts;
+          },
           deny: () => rej(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })),
         });
       });
@@ -67,7 +76,7 @@ const opts = { vad: false, hangoverMs: 500, maxMs: 20000 };
 /** start() with a watchdog: a capture that never ends fails the test instead of hanging. */
 const settle = <T>(p: Promise<T>, ms = 100) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`still pending after ${ms} ms`)), ms))]);
 
-beforeEach(() => { pending.length = 0; resumes.length = 0; unhandled = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
+beforeEach(() => { nodeThrows = false; pending.length = 0; resumes.length = 0; unhandled = 0; calls = 0; lastNode = null; Object.assign(graph, { sources: 0, nodes: 0, connects: 0, disconnects: 0 }); });
 
 describe('MicCapture stopped while the permission prompt is open', () => {
   it('late grant after stop: the turn ends with stoppedBy abort, the late track is stopped, no graph is built', async () => {
@@ -328,5 +337,97 @@ describe('permission granted and stop pressed at almost the same moment (a0a6540
     expect(r.pcm.length).toBe(1600);
     expect(tracks[0].stops).toBe(1);
     expect(old[0].stops).toBe(1);
+  });
+});
+
+describe('MIC-TRACK-CLEANUP (PR #5 review on a0a6540): every track of a stopped or failed capture is closed', () => {
+  it('(1) a two-track stream granted, then stop after 3 queueMicrotask turns: abort, both tracks stopped once, no live graph', async () => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant(2);
+    await new Promise<void>(r => queueMicrotask(() => queueMicrotask(() => queueMicrotask(r))));
+    cap.stop('abort');
+    const r = await settle(p);
+    expect(r.stoppedBy).toBe('abort');
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+    // At this timing the graph may already be built when the stop comes; then the stop must take it down again.
+    if (graph.sources > 0) expect(graph.disconnects).toBeGreaterThan(0);
+  });
+
+  it.each(Array.from({ length: 13 }, (_, n) => n))('(1) two tracks, stop %i microtask turns after the grant: each track stopped exactly once, no live graph', async n => {
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant(2);
+    for (let i = 0; i < n; i++) await Promise.resolve();
+    cap.stop('abort');
+    expect((await settle(p)).stoppedBy).toBe('abort');
+    await tick();
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+    if (graph.sources > 0) expect(graph.disconnects).toBeGreaterThan(0);
+  });
+
+  it('(2) the worklet node fails after the grant: the original error reaches the caller, both tracks are closed, the source is disconnected', async () => {
+    nodeThrows = true;
+    const cap = new MicCapture(opts);
+    const p = cap.start();
+    await tick();
+    const tracks = pending[0].grant(2);
+    await expect(settle(p)).rejects.toMatchObject({ name: 'InvalidStateError', message: 'worklet node failed' });
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+    expect(graph.sources).toBe(1);                  // the source had been created…
+    expect(graph.disconnects).toBeGreaterThan(0);   // …and is taken down again
+    cap.stop('abort');                              // a later stop changes nothing and closes nothing twice
+    await tick();
+    expect(tracks.map(t => t.stops)).toEqual([1, 1]);
+    expect(unhandled).toBe(0);
+  });
+
+  it('(2) in a turn: the failure is shown as an error, the screen returns to 대기, no recognition/translation/playback', async () => {
+    nodeThrows = true;
+    const st = { phases: [] as Phase[], calls: 0, errors: [] as string[] };
+    const turn = runTurn({
+      signal: new AbortController().signal,
+      setPhase: ph => st.phases.push(ph),
+      newCapture: () => new MicCapture(opts),
+      afterCapture: async () => { st.calls++; },
+      onError: e => st.errors.push(e instanceof Error ? e.message : String(e)),
+    });
+    await tick();
+    const tracks = pending[0].grant(2);
+    await settle(turn);
+    expect(st.errors).toEqual(['worklet node failed']);
+    expect(st.phases).toEqual(['listening', 'idle']);
+    expect(st.calls).toBe(0);
+    expect(tracks.every(t => t.stops === 1)).toBe(true);
+  });
+
+  it('after both failures, the next normal turn records with its own tracks and closes them once', async () => {
+    const a = new MicCapture(opts);
+    const pa = a.start();
+    await tick();
+    const ta = pending[0].grant(2);
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    a.stop('abort');
+    await settle(pa);
+    nodeThrows = true;
+    const b = new MicCapture(opts);
+    const pb = b.start();
+    await tick();
+    const tb = pending[1].grant(2);
+    await settle(pb).catch(() => {});
+    const c = new MicCapture(opts);
+    const pc = c.start();
+    await tick();
+    const tc = pending[2].grant(2);
+    await tick();
+    expect(graph.nodes).toBe(1);                    // only the normal turn's node exists
+    expect(tc.map(t => t.stops)).toEqual([0, 0]);   // open while recording
+    lastNode!.port.onmessage!({ data: new Float32Array(1600).fill(0.05) });
+    c.stop('manual');
+    const r = await settle(pc);
+    expect(r.pcm.length).toBe(1600);
+    expect([...ta, ...tb, ...tc].map(t => t.stops)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 });

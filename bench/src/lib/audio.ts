@@ -103,10 +103,25 @@ export class MicCapture {
       this.node.connect(mute).connect(ctx.destination);
       return result;
     } catch (e) {
-      if (this.done) return result;                    // failed after the user had already stopped: just end the turn
+      const stoppedAlready = this.done;
       this.done = true;
-      throw e;
+      this.signalStopped();
+      // Setup failed, possibly with the microphone already granted and the graph partly built (e.g. the worklet node
+      // could not be created): close the microphone and take down what exists, so nothing stays open.
+      this.release();
+      if (stoppedAlready) return result;               // failed after the user had already stopped: just end the turn
+      throw e;                                         // otherwise the caller still gets the original error
     }
+  }
+
+  /** Closes this capture's microphone and takes down its graph. Safe to call more than once: each track is stopped once. */
+  private release() {
+    const stream = this.stream, src = this.src, node = this.node;
+    this.stream = null; this.src = null; this.node = null;
+    stream?.getTracks().forEach(t => t.stop());
+    try { node?.port.close(); } catch { /* already closed */ }
+    try { src?.disconnect(); } catch { /* not connected */ }
+    try { node?.disconnect(); } catch { /* not connected */ }
   }
 
   /** Waits for a setup step unless stop() comes first. On a stop it returns null at once and leaves the step to finish
@@ -149,10 +164,7 @@ export class MicCapture {
     this.done = true;
     this.signalStopped();
     this.stopReason = reason;
-    this.node?.port.close();
-    this.src?.disconnect();
-    this.node?.disconnect();
-    this.stream?.getTracks().forEach(t => t.stop());
+    this.release();
     const pcm = concat(this.chunks);
     const durationMs = (pcm.length / this.sr) * 1000;
     this.final = {
